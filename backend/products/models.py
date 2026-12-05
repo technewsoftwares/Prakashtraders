@@ -57,3 +57,33 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+
+    # Shiprocket shipping details
+    weight = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=0.50,
+        help_text="Product weight in KG"
+    )
+
+    length = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=10.00,
+        help_text="Package length in CM"
+    )
+
+    breadth = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=10.00,
+        help_text="Package breadth in CM"
+    )
+
+    height = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=10.00,
+        help_text="Package height in CM"
+    )
