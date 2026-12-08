@@ -41,15 +41,26 @@ def get_price_comparison(product):
     }
 
     # Step 4: Send request
-    response = requests.get(
+        response = requests.get(
         SERPAPI_URL,
         params=params,
         timeout=30
     )
 
-    response.raise_for_status()
+    if response.status_code == 429:
+        raise RuntimeError(
+            "SerpApi rate limit or search quota reached (HTTP 429)"
+        )
 
-    # Step 5: Read API response
+    if response.status_code == 401:
+        raise RuntimeError(
+            "SerpApi authentication failed (HTTP 401)"
+        )
+
+    if not response.ok:
+        raise RuntimeError(
+            f"SerpApi request failed (HTTP {response.status_code})"
+        )
     data = response.json()
 
     # SerpApi can return an API error even with HTTP 200
