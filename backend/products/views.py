@@ -181,7 +181,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             })
 
         
-         except Exception:
+        except Exception:
             logger.exception("Price comparison failed")
 
             return Response({
