@@ -181,20 +181,11 @@ class ProductViewSet(viewsets.ModelViewSet):
             })
 
         
-        except Exception as e:
-            import traceback
-
-            error_details = traceback.format_exc()
-
-            print(
-                "PRICE COMPARISON ERROR:",
-                error_details,
-                flush=True
-            )
+         except Exception:
+            logger.exception("Price comparison failed")
 
             return Response({
-                "error": str(e),
-                "error_type": type(e).__name__,
+                "error": "Price comparison temporarily unavailable",
                 "comparison": []
-            }, status=500)
+            }, status=503)
 
