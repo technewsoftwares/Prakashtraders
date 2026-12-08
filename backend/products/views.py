@@ -180,10 +180,21 @@ class ProductViewSet(viewsets.ModelViewSet):
                 "total_results": len(filtered_results),
             })
 
-        except Exception:
-            logger.exception("Price comparison failed")
+        
+        except Exception as e:
+            import traceback
+
+            error_details = traceback.format_exc()
+
+            print(
+                "PRICE COMPARISON ERROR:",
+                error_details,
+                flush=True
+            )
 
             return Response({
-                "error": "Price comparison unavailable",
+                "error": str(e),
+                "error_type": type(e).__name__,
                 "comparison": []
             }, status=500)
+
