@@ -10,7 +10,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
-
+from django.core.cache import cache
 from .models import Product
 from .serializers import ProductSerializer, ProductListSerializer
 
@@ -127,6 +127,7 @@ class ProductViewSet(viewsets.ModelViewSet):
             ).count(),
         })
 
+    
     @action(
         detail=True,
         methods=["get"],
@@ -136,56 +137,101 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         product = self.get_object()
 
-        try:
-            results = get_price_comparison(product)
+        own_price = float(product.price)
 
-            own_price = float(product.price)
+        # Include product price in the key so price changes
+        # create a new cache entry.
+        cache_key = (
+            f"price_comparison_{product.id}_{own_price}"
+        )
+        stale_cache_key = f"{cache_key}_stale"
+
+        # 1. Check fresh cache first
+        cached_results = cache.get(cache_key)
+
+        if cached_results is not None:
+            return Response(cached_results)
+
+        try:
+            # 2. Fetch from SerpApi if cache is empty
+            results = get_price_comparison(product)
 
             filtered_results = []
             seen_stores = set()
 
             for item in results:
 
-                store = item.get("store", "").strip().lower()
+                store = str(
+                    item.get("store") or ""
+                ).strip().lower()
 
                 try:
-                    competitor_price = float(item.get("price", 0))
+                    competitor_price = float(
+                        item.get("price", 0)
+                    )
                 except (ValueError, TypeError):
                     continue
 
-                # Only show prices higher than Prakash Traders
                 if competitor_price <= own_price:
                     continue
 
-                # Avoid duplicate stores
-                if store in seen_stores:
+                if not store or store in seen_stores:
                     continue
 
                 seen_stores.add(store)
                 filtered_results.append(item)
 
-            # Sort from lowest to highest
+            # 3. Sort and limit results
             filtered_results.sort(
                 key=lambda x: float(x["price"])
             )
 
-            # Maximum 4 competitors
             filtered_results = filtered_results[:4]
 
-            return Response({
+            response_data = {
                 "product_id": product.id,
                 "product_name": product.name,
                 "prakash_traders_price": own_price,
                 "comparison": filtered_results,
                 "total_results": len(filtered_results),
-            })
+                "cached": False,
+            }
 
-        
+            # 4. Save successful results for one hour
+            cache.set(
+                cache_key,
+                response_data,
+                timeout=3600
+            )
+
+            # 5. Keep a backup for 24 hours
+            cache.set(
+                stale_cache_key,
+                response_data,
+                timeout=86400
+            )
+
+            return Response(response_data)
+
         except Exception:
-            logger.exception("Price comparison failed")
+            logger.exception(
+                "Price comparison failed for product %s",
+                product.id
+            )
+
+            # 6. Use previously saved results if SerpApi fails
+            stale_results = cache.get(stale_cache_key)
+
+            if stale_results is not None:
+                stale_results["cached"] = True
+                stale_results["stale"] = True
+
+                return Response(stale_results)
 
             return Response({
                 "error": "Price comparison temporarily unavailable",
-                "comparison": []
+                "comparison": [],
+                "total_results": 0,
             }, status=503)
+
 
