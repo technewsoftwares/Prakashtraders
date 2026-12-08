@@ -81,12 +81,16 @@ const CategoryProducts = () => {
       try {
         setLoading(true);
 
-        const res = await fetch(
-          `${API}/api/products/?category=${encodeURIComponent(decodedCategory)}`,
-          {
-            signal: controller.signal,
-          }
-        );
+    const isAllProducts =
+      decodedCategory.trim().toLowerCase() === "all products";
+
+    const productsUrl = isAllProducts
+      ? `${API}/api/products/`
+      : `${API}/api/products/?category=${encodeURIComponent(decodedCategory)}`;
+
+    const res = await fetch(productsUrl, {
+      signal: controller.signal,
+    });
 
         if (!res.ok) {
           throw new Error(`Request failed: ${res.status}`);
