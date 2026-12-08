@@ -206,6 +206,20 @@ STORAGES = {
     }
 }
 
+
+# Price Comparison Cache
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "prakash-traders-price-comparison",
+        "TIMEOUT": 3600,  # 1 hour
+        "OPTIONS": {
+            "MAX_ENTRIES": 1000,
+        },
+    }
+}
+
+
 DEFAULT_FILE_STORAGE = "cloudinary_storage.storage.MediaCloudinaryStorage"
 # Required because django-cloudinary-storage 0.3.0 still expects this setting
 STATICFILES_STORAGE = "django.contrib.staticfiles.storage.StaticFilesStorage"
