@@ -171,46 +171,6 @@ const CategoryProducts = () => {
   return () => controller.abort();
 }, [decodedCategory]);
 
-
-    const isAllProducts =
-      decodedCategory.trim().toLowerCase() === "all products";
-
-    const productsUrl = isAllProducts
-      ? `${API}/api/products/`
-      : `${API}/api/products/?category=${encodeURIComponent(decodedCategory)}`;
-
-    const res = await fetch(productsUrl, {
-      signal: controller.signal,
-    });
-
-        if (!res.ok) {
-          throw new Error(`Request failed: ${res.status}`);
-        }
-
-        const result = await res.json();
-
-        const products = Array.isArray(result)
-          ? result
-          : result.results || result.products || [];
-
-        setData(products);
-      } catch (error) {
-        if (error.name !== "AbortError") {
-          console.error("Error fetching category products:", error);
-          setData([]);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      }
-    };
-
-    fetchCategoryProducts();
-
-    return () => controller.abort();
-  }, [decodedCategory]);
-
   // Filter + sort logic
   const filteredData = data
     .filter((p) => !minPrice || p.price >= Number(minPrice))
