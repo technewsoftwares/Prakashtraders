@@ -72,14 +72,105 @@ const CategoryProducts = () => {
     return [product.image_1, product.image_2, product.image_3].find(Boolean);
   };
 
+  
   useEffect(() => {
-    if (!decodedCategory) return;
+  if (!decodedCategory) return;
 
-    const controller = new AbortController();
+  const controller = new AbortController();
 
-    const fetchCategoryProducts = async () => {
-      try {
-        setLoading(true);
+  const fetchCategoryProducts = async () => {
+    try {
+      setLoading(true);
+
+      let products = [];
+
+      if (decodedCategory.toLowerCase() === "furnitures") {
+        const furnitureCategories = [
+          "Sofas",
+          "Corner Sofas",
+          "Recliners",
+          "Centre Tables",
+          "Dining Tables",
+          "Chairs",
+          "Cots",
+          "Mattresses",
+          "Ottomans",
+          "Pillows",
+          "Bed Sheets",
+          "Office Tables",
+          "Office Chairs",
+          "Executive Chairs",
+          "Plastic Chairs",
+          "Dressing Tables",
+          "Metal Wardrobes",
+          "Wooden Wardrobes",
+        ];
+
+        const responses = await Promise.all(
+          furnitureCategories.map((category) =>
+            fetch(
+              `${API}/api/products/?category=${encodeURIComponent(category)}`,
+              { signal: controller.signal }
+            )
+          )
+        );
+
+        if (responses.some((res) => !res.ok)) {
+          throw new Error("Failed to fetch Furniture products");
+        }
+
+        const results = await Promise.all(
+          responses.map((res) => res.json())
+        );
+
+        products = results.flatMap((result) =>
+          Array.isArray(result)
+            ? result
+            : result.results || result.products || []
+        );
+      } else {
+        const isAllProducts =
+          decodedCategory.trim().toLowerCase() === "all products";
+
+        const productsUrl = isAllProducts
+          ? `${API}/api/products/`
+          : `${API}/api/products/?category=${encodeURIComponent(decodedCategory)}`;
+
+        const res = await fetch(productsUrl, {
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          throw new Error(`Request failed: ${res.status}`);
+        }
+
+        const result = await res.json();
+
+        products = Array.isArray(result)
+          ? result
+          : result.results || result.products || [];
+      }
+
+      if (!controller.signal.aborted) {
+        setData(products);
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        console.error("Error fetching category products:", error);
+        setData([]);
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  };
+
+  fetchCategoryProducts();
+
+  return () => controller.abort();
+}, [decodedCategory]);
+
 
     const isAllProducts =
       decodedCategory.trim().toLowerCase() === "all products";
