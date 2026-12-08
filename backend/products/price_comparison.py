@@ -41,7 +41,7 @@ def get_price_comparison(product):
     }
 
     # Step 4: Send request
-        response = requests.get(
+    response = requests.get(
         SERPAPI_URL,
         params=params,
         timeout=30
