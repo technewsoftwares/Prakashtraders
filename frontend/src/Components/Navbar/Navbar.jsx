@@ -39,6 +39,13 @@ const Navbar = () => {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [openCategory, setOpenCategory] = useState(null);
 
+  useEffect(() => {
+    if (globalThis.location.pathname === "/products/furnitures") {
+      setIsOpen(true);
+      setOpenCategory("Furniture");
+    }
+  }, []);
+
   const navigate = useNavigate();
 
   // --- STYLING CONSTANTS FOR UNIFORMITY ---
