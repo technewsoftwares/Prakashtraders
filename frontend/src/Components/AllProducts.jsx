@@ -1,3 +1,4 @@
+
 import { useEffect, useState, useContext, memo } from "react";
 import { Link } from "react-router-dom";
 import { ShopContext } from "../Context/Context";
@@ -19,15 +20,18 @@ const ProductCard = memo(
       description,
     } = product;
 
-    const displayImage = getProductImage(product, 500);
+    const displayImage = getProductImage(product, 600);
 
     return (
       <div className="relative group shrink-0 snap-start">
+
+        {/* Wishlist and Cart Buttons */}
         <div className="absolute top-3 right-3 z-20 flex flex-col gap-2">
+
           <button
             type="button"
             onClick={(e) => onAddToWishlist(e, product)}
-            className="p-2 bg-zinc-800/80 backdrop-blur-md hover:bg-white hover:text-red-500 text-white rounded-full shadow-lg transition-all"
+            className="p-2 bg-zinc-800/80 backdrop-blur-md hover:bg-white hover:text-red-500 text-white rounded-full shadow-lg transition-all transform hover:scale-110 border border-white/10"
             title="Add to Wishlist"
             aria-label={`Add ${name} to wishlist`}
           >
@@ -50,7 +54,7 @@ const ProductCard = memo(
           <button
             type="button"
             onClick={(e) => onAddToCart(e, product)}
-            className="p-2 bg-zinc-800/80 backdrop-blur-md hover:bg-white hover:text-emerald-600 text-white rounded-full shadow-lg transition-all"
+            className="p-2 bg-zinc-800/80 backdrop-blur-md hover:bg-white hover:text-emerald-600 text-white rounded-full shadow-lg transition-all transform hover:scale-110 border border-white/10"
             title="Add to Cart"
             aria-label={`Add ${name} to cart`}
           >
@@ -69,53 +73,86 @@ const ProductCard = memo(
               />
             </svg>
           </button>
+
         </div>
 
-        <Link to={`/product/${id}`}>
-          <div className="relative w-[165px] sm:w-64 bg-black border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 hover:bg-black transition-all flex flex-col h-[280px] sm:h-[400px] overflow-hidden">
-            <div className="flex-none w-full h-36 sm:h-56 mb-2 sm:mb-4 flex items-center justify-center bg-white/5 rounded-lg overflow-hidden">
-              <img
-                src={displayImage}
-                alt={name || "Product image"}
-                width={500}
-                height={500}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-contain p-2 transition-transform group-hover:scale-105"
-                onError={(e) => {
-                  e.currentTarget.onerror = null;
-                  e.currentTarget.src =
-                    "https://via.placeholder.com/300";
+        <Link
+          to={`/product/${id}`}
+          className="block"
+        >
+
+          {/* Uniform Product Card */}
+          <div className="relative w-[165px] sm:w-64 h-[320px] sm:h-[440px] bg-black border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 hover:border-white/40 transition-all flex flex-col overflow-hidden">
+
+            {/* Uniform Square Product Image */}
+            <div className="relative flex-none w-full aspect-square bg-white rounded-lg mb-3 sm:mb-4 flex items-center justify-center overflow-hidden">
+
+              {displayImage && (
+                <img
+                  key={displayImage}
+                  src={displayImage}
+                  alt={name || "Product image"}
+                  width={600}
+                  height={600}
+                  loading="lazy"
+                  decoding="async"
+                  className="block w-full h-full object-contain p-2 sm:p-3 transition-transform duration-300 group-hover:scale-105"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                    e.currentTarget.nextElementSibling.style.display =
+                      "flex";
+                  }}
+                />
+              )}
+
+              {/* Image Fallback */}
+              <div
+                className="absolute inset-0 bg-white items-center justify-center text-zinc-500 text-xs"
+                style={{
+                  display: displayImage ? "none" : "flex",
                 }}
-              />
+              >
+                No Image Available
+              </div>
+
             </div>
 
-            <div className="flex flex-col gap-1 sm:gap-2">
-              <h2 className="text-[12px] sm:text-[15px] font-medium line-clamp-2 text-white/90">
+            {/* Product Details */}
+            <div className="flex flex-col flex-1 min-h-0 gap-1 sm:gap-2">
+
+              {/* Fixed Product Title Height */}
+              <h2 className="h-[36px] sm:h-[44px] shrink-0 text-[12px] sm:text-[15px] leading-[18px] sm:leading-[22px] font-medium line-clamp-2 overflow-hidden text-white/90">
                 {name}
               </h2>
 
-              <div className="flex items-center gap-2">
+              {/* Product Price */}
+              <div className="flex flex-wrap items-center gap-1 sm:gap-2 min-h-[24px] sm:min-h-[30px] shrink-0">
+
                 {original_price &&
                   Number(original_price) > Number(price) && (
                     <span className="text-xs sm:text-sm text-zinc-400 line-through font-medium">
-                      ₹{Number(original_price).toLocaleString("en-IN")}
+                      ₹
+                      {Number(original_price).toLocaleString(
+                        "en-IN"
+                      )}
                     </span>
                   )}
 
                 <span className="text-sm sm:text-xl font-bold text-white">
-                  ₹{Number(price).toLocaleString("en-IN")}
+                  ₹{Number(price || 0).toLocaleString("en-IN")}
                 </span>
+
               </div>
 
+              {/* Product Rating */}
               <div
-                className="flex items-center gap-1"
+                className="flex items-center gap-1 shrink-0"
                 aria-label={`Rating ${rating} out of 5`}
               >
-                {[...Array(5)].map((_, index) => (
+                {Array.from({ length: 5 }, (_, index) => (
                   <svg
                     key={index}
-                    className={`w-3 h-3 sm:w-4 sm:h-4 ${
+                    className={`w-3 h-3 sm:w-4 sm:h-4 shrink-0 ${
                       index < Math.floor(rating)
                         ? "text-green-500 fill-green-500"
                         : "text-gray-600 fill-gray-600"
@@ -128,32 +165,43 @@ const ProductCard = memo(
                 ))}
 
                 {reviews_count > 0 && (
-                  <span className="text-[10px] sm:text-xs text-zinc-500 ml-1">
+                  <span className="text-[10px] sm:text-xs text-zinc-500 ml-1 truncate">
                     ({reviews_count}{" "}
-                    {reviews_count === 1 ? "Review" : "Reviews"})
+                    {reviews_count === 1
+                      ? "Review"
+                      : "Reviews"})
                   </span>
                 )}
               </div>
 
+              {/* Product Description */}
               {description && (
-                <ul className="flex flex-col gap-1 mt-2">
-                  {description
+                <ul className="flex flex-col gap-1 mt-2 min-h-0 overflow-hidden">
+                  {String(description)
                     .split("\n")
+                    .filter((line) => line.trim())
                     .slice(0, 3)
                     .map((line, index) => (
                       <li
                         key={index}
                         className="text-[11px] text-zinc-400 flex items-start gap-2"
                       >
-                        <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full mt-1" />
-                        {line}
+                        <span className="w-1.5 h-1.5 shrink-0 bg-emerald-500 rounded-full mt-1.5" />
+
+                        <span className="line-clamp-2">
+                          {line}
+                        </span>
                       </li>
                     ))}
                 </ul>
               )}
+
             </div>
+
           </div>
+
         </Link>
+
       </div>
     );
   }
@@ -165,16 +213,20 @@ const AllProducts = () => {
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const { addToCart, addToWishlist } = useContext(ShopContext);
+  const { addToCart, addToWishlist } =
+    useContext(ShopContext);
 
   useEffect(() => {
     const controller = new AbortController();
 
     const fetchBestProducts = async () => {
       try {
-        const response = await fetch(`${API}/api/products/best/`, {
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          `${API}/api/products/best/`,
+          {
+            signal: controller.signal,
+          }
+        );
 
         if (!response.ok) {
           throw new Error("Failed to fetch best products");
@@ -187,7 +239,11 @@ const AllProducts = () => {
         }
       } catch (error) {
         if (error.name !== "AbortError") {
-          console.error("Error fetching best products:", error);
+          console.error(
+            "Error fetching best products:",
+            error
+          );
+
           setData([]);
         }
       } finally {
@@ -245,6 +301,7 @@ const AllProducts = () => {
       className="w-full mx-auto mt-4 mb-10 px-4"
       aria-labelledby="best-products-title"
     >
+
       <h2
         id="best-products-title"
         className="text-2xl font-bold tracking-tight text-white uppercase text-center mb-6"
@@ -252,7 +309,9 @@ const AllProducts = () => {
         Our Best Products
       </h2>
 
-      <div className="flex gap-3 sm:gap-6 overflow-x-auto no-scrollbar pb-1 overscroll-x-contain">
+      {/* Horizontal Product Scroll */}
+      <div className="flex items-stretch gap-3 sm:gap-6 overflow-x-auto no-scrollbar pb-4 overscroll-x-contain">
+
         {data.map((product) => (
           <ProductCard
             key={product.id}
@@ -261,7 +320,9 @@ const AllProducts = () => {
             onAddToCart={handleAddToCart}
           />
         ))}
+
       </div>
+
     </section>
   );
 };
