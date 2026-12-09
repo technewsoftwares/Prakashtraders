@@ -1804,6 +1804,18 @@ export default function AdminDashboard() {
 
     try {
       const res = await axiosInstance.get("/api/admin-orders/");
+      const orderData = Array.isArray(res.data)
+        ? res.data
+        : res.data.results || [];
+
+      console.table(
+        orderData.map((order) => ({
+          status: order.status,
+          total_amount: order.total_amount
+        }))
+      );
+
+      setOrders(orderData);
       console.log("DASHBOARD ORDER RESPONSE:", res.data);
       setOrders(
         Array.isArray(res.data)
