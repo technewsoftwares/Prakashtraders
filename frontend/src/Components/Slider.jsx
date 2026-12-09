@@ -58,7 +58,7 @@ const Slider = () => {
     {
       image: slider6,
       alt: "Special offers",
-      link: "/products/all-products",
+      link: "/products/furniture",
       external: false,
     },
   ];
