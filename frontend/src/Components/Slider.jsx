@@ -49,16 +49,16 @@ const Slider = () => {
     },
     {
       image: slider5,
-      alt: "Corporate gifting",
-      link: `https://wa.me/${whatsappNumber}?text=Hi, I am interested in your Corporate gifting.`,
+      alt: "Furniture",
+      link: "/products/furniture",
       external: true,
     },
 
     // New fifth slider
     {
       image: slider6,
-      alt: "Special offers",
-      link: "/products/furniture",
+      alt: "Corporate gifting",
+      link: `https://wa.me/${whatsappNumber}?text=Hi, I am interested in your Corporate gifting.`,
       external: false,
     },
   ];
