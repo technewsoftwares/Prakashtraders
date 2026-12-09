@@ -390,7 +390,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         # Include product price in the key so price changes
         # create a new cache entry.
         cache_key = (
-            f"price_comparison_{product.id}_{own_price}"
+            f"price_comparison_v2_{product.id}_{own_price}"
         )
         stale_cache_key = f"{cache_key}_stale"
 
