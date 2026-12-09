@@ -1957,6 +1957,7 @@ const [dashboardStats, setDashboardStats] = useState({
  const stats = useMemo(() => {
 
   const activeStatuses = [
+    "PAID",
     "PENDING",
     "ORDER_PLACED",
     "CONFIRMED",
@@ -1968,7 +1969,10 @@ const [dashboardStats, setDashboardStats] = useState({
 
   const activeOrders = orders.filter((order) =>
     activeStatuses.includes(
-      String(order.status || "").trim().toUpperCase()
+      String(order.status || "")
+        .trim()
+        .toUpperCase()
+        .replace(/[\s-]+/g, "_")
     )
   );
 
@@ -1982,7 +1986,7 @@ const [dashboardStats, setDashboardStats] = useState({
     {
       title: "Active Order Revenue",
       value: ordersLoading
-        ? "Loading..."
+        ? " "
         : `₹${totalRev.toLocaleString("en-IN")}`,
       icon: DollarSign,
       trend: "",
