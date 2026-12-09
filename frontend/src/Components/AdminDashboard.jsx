@@ -1978,7 +1978,7 @@ const [dashboardStats, setDashboardStats] = useState({
     },
     {
       title: "Active Orders",
-      value: ordersLoading ? "Loading..." : activeOrders.length,
+      value: dashboardStats.active_orders,
       icon: ShoppingBag,
       trend: "",
       color: "text-blue-600",
