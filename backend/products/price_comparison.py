@@ -1,3 +1,4 @@
+```python
 import os
 import re
 import logging
@@ -27,7 +28,6 @@ STOP_WORDS = {
     "that", "your", "our", "their",
 }
 
-# Specifications and their standard units
 SPEC_PATTERNS = {
     "capacity": r"\b(\d+(?:\.\d+)?)\s*(l|litre|liter|litres|liters)\b",
     "weight": r"\b(\d+(?:\.\d+)?)\s*(kg|kgs)\b",
@@ -54,37 +54,35 @@ UNIT_NORMALIZATION = {
 
 
 def normalize(text):
-
     text = str(text or "").lower()
-
     text = re.sub(r"[^a-z0-9.]", " ", text)
-
     return re.sub(r"\s+", " ", text).strip()
 
 
 def get_tokens(text):
-
     return {
         word
         for word in normalize(text).split()
-        if len(word) > 2
-        and word not in STOP_WORDS
+        if len(word) > 2 and word not in STOP_WORDS
     }
 
 
 def extract_specs(text):
-
     text = normalize(text)
-
     specs = {}
 
     for spec_name, pattern in SPEC_PATTERNS.items():
 
         matches = re.findall(pattern, text)
-
         normalized_values = []
 
-        for value, unit in matches:
+        for match in matches:
+
+            # Regex must return exactly two captured values.
+            if not isinstance(match, tuple) or len(match) != 2:
+                continue
+
+            value, unit = match
 
             unit = UNIT_NORMALIZATION.get(unit, unit)
 
@@ -101,15 +99,14 @@ def extract_specs(text):
 def check_specifications(product_text, competitor_title):
 
     required_specs = extract_specs(product_text)
-
     competitor_specs = extract_specs(competitor_title)
 
-    # Missing specifications in competitor title
-    # are not automatically considered mismatches.
     for spec_name, required_values in required_specs.items():
 
         competitor_values = competitor_specs.get(spec_name)
 
+        # Missing competitor specifications are unknown,
+        # not automatically a mismatch.
         if not competitor_values:
             continue
 
@@ -137,8 +134,11 @@ def extract_model_numbers(text):
 
     text = normalize(text)
 
-    # Identify model identifiers such as GLD2256ZAPZ
-    pattern = r"\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*\d)[a-z0-9]{5,}\b"
+    pattern = (
+        r"\b(?=[a-z0-9]*[a-z])"
+        r"(?=[a-z0-9]*\d)"
+        r"[a-z0-9]{5,}\b"
+    )
 
     return set(re.findall(pattern, text))
 
@@ -148,14 +148,11 @@ def calculate_similarity(product, competitor_title):
     brand = normalize(product.brand)
 
     product_name = str(product.name or "")
-
     category = str(product.category or "")
-
     description = str(product.description or "")
 
     competitor_text = normalize(competitor_title)
 
-    # Combine existing database fields
     product_information = " ".join([
         product_name,
         category,
@@ -164,16 +161,15 @@ def calculate_similarity(product, competitor_title):
 
     normalized_information = normalize(product_information)
 
-    # 1. Check model number
+    # 1. Exact model number match
     model_numbers = extract_model_numbers(product_name)
 
     for model in model_numbers:
 
         if model in competitor_text.replace(" ", ""):
-
             return 1.0
 
-    # 2. Extract meaningful product keywords
+    # 2. Product keyword matching
     product_words = get_tokens(product_information)
 
     competitor_words = get_tokens(competitor_title)
@@ -182,16 +178,11 @@ def calculate_similarity(product, competitor_title):
 
     product_words -= brand_words
 
-    # Remove model numbers from keyword matching.
-    for model in model_numbers:
-        product_words.discard(model)
+    product_words -= model_numbers
 
     if not product_words:
 
-        # Category-only fallback
-        category_words = get_tokens(category)
-
-        category_words -= brand_words
+        category_words = get_tokens(category) - brand_words
 
         if not category_words:
             return 0
@@ -200,36 +191,31 @@ def calculate_similarity(product, competitor_title):
 
         return len(matched) / len(category_words)
 
-    # 3. Keyword similarity
     matched_words = product_words & competitor_words
 
     keyword_score = (
         len(matched_words) / len(product_words)
     )
 
-    # 4. Text similarity
     sequence_score = SequenceMatcher(
         None,
         " ".join(sorted(product_words)),
         " ".join(sorted(competitor_words))
     ).ratio()
 
-    # 5. Weighted score
-    final_score = (
+    return (
         keyword_score * 0.75
         + sequence_score * 0.25
     )
-
-    return final_score
 
 
 def get_price_comparison(product):
 
     print("[PRICE COMPARISON] Started", flush=True)
 
-    # ----------------------------------
+    # --------------------------------
     # 1. API KEY
-    # ----------------------------------
+    # --------------------------------
 
     api_key = os.getenv(
         "SERPAPI_API_KEY",
@@ -237,61 +223,42 @@ def get_price_comparison(product):
     ).strip()
 
     if not api_key:
+        raise ValueError("SERPAPI_API_KEY is missing")
 
-        raise ValueError(
-            "SERPAPI_API_KEY is missing"
-        )
-
-    # ----------------------------------
-    # 2. PRODUCT DETAILS
-    # ----------------------------------
+    # --------------------------------
+    # 2. PRODUCT INFORMATION
+    # --------------------------------
 
     brand = str(product.brand or "").strip()
-
     product_name = str(product.name or "").strip()
-
     category = str(product.category or "").strip()
-
     description = str(product.description or "").strip()
 
     if not product_name:
-
-        raise ValueError(
-            "Product name is missing"
-        )
+        raise ValueError("Product name is missing")
 
     if not brand:
+        raise ValueError("Product brand is missing")
 
-        raise ValueError(
-            "Product brand is missing"
-        )
+    # --------------------------------
+    # 3. SEARCH QUERY
+    # --------------------------------
 
-    # ----------------------------------
-    # 3. BUILD SMART SEARCH QUERY
-    # ----------------------------------
-
-    # Use existing database information.
-    # This supports model-number-only product names.
-
-    description_words = description[:250]
+    # Search using existing database fields.
+    # No new database fields required.
 
     query_parts = [
         brand,
         product_name,
         category,
-        description_words,
+        description[:250],
     ]
 
     query = " ".join(
-        value
-        for value in query_parts
-        if value
+        value for value in query_parts if value
     )
 
-    print(
-        f"[QUERY] {query}",
-        flush=True
-    )
+    print(f"[QUERY] {query}", flush=True)
 
     params = {
         "engine": "google_shopping",
@@ -302,9 +269,9 @@ def get_price_comparison(product):
         "api_key": api_key,
     }
 
-    # ----------------------------------
+    # --------------------------------
     # 4. SERPAPI REQUEST
-    # ----------------------------------
+    # --------------------------------
 
     try:
 
@@ -335,17 +302,11 @@ def get_price_comparison(product):
         ) from None
 
     if data.get("error"):
+        raise RuntimeError("SerpApi returned an API error")
 
-        raise RuntimeError(
-            "SerpApi returned an API error"
-        )
-
-    shopping_results = (
-        data.get("shopping_results") or []
-    )
+    shopping_results = data.get("shopping_results") or []
 
     if not isinstance(shopping_results, list):
-
         return []
 
     print(
@@ -353,9 +314,9 @@ def get_price_comparison(product):
         flush=True
     )
 
-    # ----------------------------------
+    # --------------------------------
     # 5. PRODUCT MATCHING
-    # ----------------------------------
+    # --------------------------------
 
     results = []
 
@@ -363,38 +324,47 @@ def get_price_comparison(product):
 
     brand_words = set(normalized_brand.split())
 
+    product_information = " ".join([
+        product_name,
+        category,
+        description,
+    ])
+
+    product_words = (
+        get_tokens(product_information) - brand_words
+    )
+
+    model_numbers = extract_model_numbers(product_name)
+
+    product_words -= model_numbers
+
+    minimum_score = 0.25 if len(product_words) <= 2 else 0.30
+
     for item in shopping_results:
 
-        title = str(
-            item.get("title") or ""
-        ).strip()
+        title = str(item.get("title") or "").strip()
 
-        store = str(
-            item.get("source") or ""
-        ).strip()
+        store = str(item.get("source") or "").strip()
 
         if not title or not store:
             continue
 
         store_lower = store.lower()
 
-        # Check supported stores
+        # Supported stores only
         if not any(
             target in store_lower
             for target in TARGET_STORES
         ):
-
             continue
 
         normalized_title = normalize(title)
 
-        competitor_words = set(
-            normalized_title.split()
-        )
+        competitor_words = set(normalized_title.split())
 
-        # ----------------------------------
-        # BRAND VERIFICATION
-        # ----------------------------------
+        # --------------------------------
+        # BRAND MATCHING
+        # --------------------------------
 
         if not brand_words.issubset(competitor_words):
 
@@ -405,16 +375,12 @@ def get_price_comparison(product):
 
             continue
 
-        # ----------------------------------
-        # SPECIFICATION VERIFICATION
-        # ----------------------------------
+        # --------------------------------
+        # SPECIFICATION MATCHING
+        # --------------------------------
 
         if not check_specifications(
-            " ".join([
-                product_name,
-                category,
-                description,
-            ]),
+            product_information,
             title
         ):
 
@@ -425,13 +391,18 @@ def get_price_comparison(product):
 
             continue
 
-        # ----------------------------------
-        # SIMILARITY SCORE
-        # ----------------------------------
+        # --------------------------------
+        # SIMILARITY MATCHING
+        # --------------------------------
 
         score = calculate_similarity(
             product,
             title
+        )
+
+        exact_model_match = any(
+            model in normalized_title.replace(" ", "")
+            for model in model_numbers
         )
 
         print(
@@ -439,47 +410,12 @@ def get_price_comparison(product):
             flush=True
         )
 
-        # Adaptive threshold
-        product_information = " ".join([
-            product_name,
-            category,
-            description,
-        ])
-
-        product_words = get_tokens(
-            product_information
-        ) - brand_words
-
-        model_numbers = extract_model_numbers(
-            product_name
-        )
-
-        product_words -= model_numbers
-
-        if len(product_words) <= 2:
-
-            minimum_score = 0.25
-
-        else:
-
-            minimum_score = 0.30
-
-        # Exact model match can bypass threshold
-        exact_model_match = any(
-            model in normalized_title.replace(" ", "")
-            for model in model_numbers
-        )
-
-        if (
-            score < minimum_score
-            and not exact_model_match
-        ):
-
+        if score < minimum_score and not exact_model_match:
             continue
 
-        # ----------------------------------
+        # --------------------------------
         # PRICE EXTRACTION
-        # ----------------------------------
+        # --------------------------------
 
         raw_price = item.get("extracted_price")
 
@@ -493,15 +429,14 @@ def get_price_comparison(product):
             )
 
         except (ValueError, TypeError):
-
             continue
 
         if price <= 0:
             continue
 
-        # ----------------------------------
+        # --------------------------------
         # SAVE RESULT
-        # ----------------------------------
+        # --------------------------------
 
         results.append({
 
@@ -515,18 +450,15 @@ def get_price_comparison(product):
 
             "link": item.get("product_link"),
 
-            "similarity": round(
-                score * 100,
-                2
-            ),
+            "similarity": round(score * 100, 2),
 
             "exact_model_match": exact_model_match,
 
         })
 
-    # ----------------------------------
-    # 6. REMOVE DUPLICATE STORES
-    # ----------------------------------
+    # --------------------------------
+    # 6. SORT AND REMOVE DUPLICATES
+    # --------------------------------
 
     results.sort(
         key=lambda item: item["price"]
@@ -553,3 +485,4 @@ def get_price_comparison(product):
     )
 
     return unique_results
+```
