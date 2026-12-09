@@ -37,8 +37,8 @@ const Slider = () => {
     },
     {
       image: slider2,
-      alt: "Kitchen appliances",
-      link: "/products/kitchen-appliances",
+      alt: "furniture",
+      link: "/products/furniture",
       external: false,
     },
     {
