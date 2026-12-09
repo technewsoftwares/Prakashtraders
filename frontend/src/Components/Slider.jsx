@@ -8,7 +8,7 @@ import slider1 from "../assets/images/slider0.jpeg";
 import slider2 from "../assets/images/slider1.jpeg";
 import slider4 from "../assets/images/slider3.jpeg";
 import slider5 from "../assets/images/slider4.jpeg";
-import slider6 from "../assets/images/slider5.jpeg.png";
+import slider6 from "../assets/images/slider5.png";
 
 const Slider = () => {
   const responsive = {
