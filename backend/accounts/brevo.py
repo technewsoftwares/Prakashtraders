@@ -15,7 +15,7 @@ def send_brevo_email(to_email, subject, message):
     payload = {
         "sender": {
             "name": "Prakash Traders",
-            "email": "kabilandina11@gmail.com"
+            "email": "sathishns1011@gmail.com"
         },
         "to": [
             {
