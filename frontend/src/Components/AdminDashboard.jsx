@@ -1757,6 +1757,8 @@ export default function AdminDashboard() {
 
   // --- 2. DATA STATES ---
   const [products, setProducts] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState("Dashboard");
@@ -1793,6 +1795,32 @@ export default function AdminDashboard() {
     is_best_product: false,
     created_at: new Date().toISOString().split('T')[0]
   });
+
+  useEffect(() => {
+  if (activeTab !== "Dashboard" || !isAuthenticated) return;
+
+  const fetchOrders = async () => {
+    setOrdersLoading(true);
+
+    try {
+      const res = await axiosInstance.get("/api/admin-orders/");
+
+      setOrders(
+        Array.isArray(res.data)
+          ? res.data
+          : res.data.results || []
+      );
+    } catch (error) {
+      console.error("Failed to fetch dashboard orders:", error);
+      setOrders([]);
+      toast.error("Unable to load dashboard orders");
+    } finally {
+      setOrdersLoading(false);
+    }
+  };
+
+  fetchOrders();
+}, [activeTab, isAuthenticated]);
 
   // --- 4. ANALYTICS DATA ---
   const salesData = [
@@ -1912,15 +1940,69 @@ const [dashboardStats, setDashboardStats] = useState({
   });
 
   // --- 5. LOGIC HELPERS ---
-  const stats = useMemo(() => {
-    const totalRev = products.reduce((s, p) => s + (Number(p.price) || 0), 0);
-    return [
-      { title: "Total Revenue", value: `₹${totalRev.toLocaleString()}`, icon: DollarSign, trend: "+12.5%", color: "text-emerald-600", bg: "bg-emerald-50" },
-      { title: "Active Orders", value: dashboardStats.active_orders, icon: ShoppingBag, trend: "+3.2%", color: "text-blue-600", bg: "bg-blue-50" },
-      { title: "Total Users", value: dashboardStats.total_users, icon: Users, trend: "+18%", color: "text-purple-600", bg: "bg-purple-50" },
-      { title: "Stock Units", value: products.length, icon: Package, trend: "-2%", color: "text-amber-600", bg: "bg-amber-50" },
-    ];
-}, [products, dashboardStats]);
+
+ const stats = useMemo(() => {
+
+  const activeStatuses = [
+    "PENDING",
+    "ORDER_PLACED",
+    "CONFIRMED",
+    "PROCESSING",
+    "PACKED",
+    "SHIPPED",
+    "OUT_FOR_DELIVERY"
+  ];
+
+  const activeOrders = orders.filter((order) =>
+    activeStatuses.includes(
+      String(order.status || "").trim().toUpperCase()
+    )
+  );
+
+  const totalRev = activeOrders.reduce(
+    (sum, order) =>
+      sum + (Number(order.total_amount) || 0),
+    0
+  );
+
+  return [
+    {
+      title: "Active Order Revenue",
+      value: ordersLoading
+        ? "Loading..."
+        : `₹${totalRev.toLocaleString("en-IN")}`,
+      icon: DollarSign,
+      trend: "",
+      color: "text-emerald-600",
+      bg: "bg-emerald-50"
+    },
+    {
+      title: "Active Orders",
+      value: ordersLoading ? "Loading..." : activeOrders.length,
+      icon: ShoppingBag,
+      trend: "",
+      color: "text-blue-600",
+      bg: "bg-blue-50"
+    },
+    {
+      title: "Total Users",
+      value: dashboardStats.total_users,
+      icon: Users,
+      trend: "",
+      color: "text-purple-600",
+      bg: "bg-purple-50"
+    },
+    {
+      title: "Stock Units",
+      value: products.length,
+      icon: Package,
+      trend: "",
+      color: "text-amber-600",
+      bg: "bg-amber-50"
+    }
+  ];
+
+ }, [products, dashboardStats, orders, ordersLoading]);
 
   const filteredProducts = products.filter(p =>
     p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
