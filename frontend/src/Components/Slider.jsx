@@ -8,6 +8,7 @@ import slider1 from "../assets/images/slider0.jpeg";
 import slider2 from "../assets/images/slider1.jpeg";
 import slider4 from "../assets/images/slider3.jpeg";
 import slider5 from "../assets/images/slider4.jpeg";
+import slider6 from "../assets/images/slider5.jpeg.png";
 
 const Slider = () => {
   const responsive = {
@@ -43,7 +44,7 @@ const Slider = () => {
     {
       image: slider4,
       alt: "Furniture",
-      link: "/products/furnitures",
+      link: "/products/furniture",
       external: false,
     },
     {
@@ -51,6 +52,14 @@ const Slider = () => {
       alt: "Corporate gifting",
       link: `https://wa.me/${whatsappNumber}?text=Hi, I am interested in your Corporate gifting.`,
       external: true,
+    },
+
+    // New fifth slider
+    {
+      image: slider6,
+      alt: "Special offers",
+      link: "/products/all-products",
+      external: false,
     },
   ];
 
