@@ -20,6 +20,7 @@ class ProductViewSet(viewsets.ModelViewSet):
     serializer_class = ProductSerializer
     permission_classes = [AllowAny]
 
+   
     def get_queryset(self):
         qs = Product.objects.filter(is_active=True)
 
@@ -27,16 +28,193 @@ class ProductViewSet(viewsets.ModelViewSet):
         category = self.request.query_params.get("category")
         search = self.request.query_params.get("q")
 
+        # Main category and subcategory mapping
+        category_groups = {
+
+            "kitchen appliances": [
+                "Kitchen Appliances",
+                "Mixer Grinder",
+                "Mixer Grinders",
+                "Wet Grinder",
+                "Wet Grinders",
+                "Gas Stove",
+                "Gas Stoves",
+                "Induction Stove",
+                "Induction Stoves",
+                "Induction Cooktop",
+                "Induction Cooktops",
+                "Electric Kettle",
+                "Electric Kettles",
+                "Rice Cooker",
+                "Rice Cookers",
+                "Microwave Oven",
+                "Microwave Ovens",
+                "Oven",
+                "Ovens",
+                "Pressure Cooker",
+                "Pressure Cookers",
+                "Air Fryer",
+                "Air Fryers",
+                "Juicer",
+                "Juicers",
+                "Toaster",
+                "Toasters",
+                "Chimney",
+                "Chimneys",
+                "Food Processor",
+                "Food Processors",
+                "Cookware",
+            ],
+
+            "furniture": [
+                "Furniture",
+                "Sofa",
+                "Sofas",
+                "Sofa Set",
+                "Sofa Sets",
+                "Bed",
+                "Beds",
+                "Cot",
+                "Cots",
+                "Mattress",
+                "Mattresses",
+                "Dining Table",
+                "Dining Tables",
+                "Dining Set",
+                "Dining Sets",
+                "Chair",
+                "Chairs",
+                "Table",
+                "Tables",
+                "Wardrobe",
+                "Wardrobes",
+                "Cupboard",
+                "Cupboards",
+                "Almirah",
+                "Almirahs",
+                "Office Furniture",
+                "TV Unit",
+                "TV Units",
+                "Study Table",
+                "Study Tables",
+                "Recliner",
+                "Recliners",
+                "Dressing Table",
+                "Dressing Tables",
+            ],
+
+            "home appliances": [
+                "Home Appliances",
+                "Refrigerator",
+                "Refrigerators",
+                "Fridge",
+                "Fridges",
+                "Washing Machine",
+                "Washing Machines",
+                "Air Conditioner",
+                "Air Conditioners",
+                "AC",
+                "Air Cooler",
+                "Air Coolers",
+                "Cooler",
+                "Coolers",
+                "Fan",
+                "Fans",
+                "Ceiling Fan",
+                "Ceiling Fans",
+                "Table Fan",
+                "Table Fans",
+                "Water Heater",
+                "Water Heaters",
+                "Geyser",
+                "Geysers",
+                "Water Purifier",
+                "Water Purifiers",
+                "Vacuum Cleaner",
+                "Vacuum Cleaners",
+                "Iron",
+                "Irons",
+                "Iron Box",
+                "Iron Boxes",
+                "Inverter",
+                "Inverters",
+                "Air Purifier",
+                "Air Purifiers",
+            ],
+
+            "digital products": [
+                "Digital Products",
+                "Television",
+                "Televisions",
+                "TV",
+                "TVs",
+                "LED TV",
+                "LED TVs",
+                "Smart TV",
+                "Smart TVs",
+                "Mobile",
+                "Mobiles",
+                "Mobile Phone",
+                "Mobile Phones",
+                "Smartphone",
+                "Smartphones",
+                "Laptop",
+                "Laptops",
+                "Computer",
+                "Computers",
+                "Tablet",
+                "Tablets",
+                "Home Theatre",
+                "Home Theatres",
+                "Home Theater",
+                "Home Theaters",
+                "Speaker",
+                "Speakers",
+                "Soundbar",
+                "Soundbars",
+                "Headphone",
+                "Headphones",
+                "Earphones",
+                "Smart Watch",
+                "Smart Watches",
+                "Camera",
+                "Cameras",
+                "Printer",
+                "Printers",
+                "Digital Accessories",
+                "Mobile Accessories",
+                "Computer Accessories",
+            ],
+        }
+
+        # Brand filtering
         if brand:
             qs = qs.filter(
                 brand__iexact=brand.strip()
             )
 
+        # Main category and individual category filtering
         if category:
-            qs = qs.filter(
-                category__iexact=category.strip()
-            )
+            category = category.strip()
+            category_key = category.lower()
 
+            if category_key in category_groups:
+
+                category_filter = Q()
+
+                for name in category_groups[category_key]:
+                    category_filter |= Q(
+                        category__iexact=name
+                    )
+
+                qs = qs.filter(category_filter)
+
+            else:
+                qs = qs.filter(
+                    category__iexact=category
+                )
+
+        # Product search
         if search:
             qs = qs.filter(
                 Q(name__icontains=search) |
