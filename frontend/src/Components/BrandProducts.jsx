@@ -298,7 +298,7 @@ const BrandProducts = () => {
     <div className="min-h-screen bg-[#0a0a0a] text-zinc-100 pb-10">
       <div className="container mx-auto px-2 md:px-4">
         <h1 className="text-xl md:text-3xl font-bold text-center py-8 tracking-tight uppercase">
-          {decodedBrand} <span className="text-emerald-400">Products</span>
+          {decodedBrand}
         </h1>
 
         {/* 🔥 HORIZONTAL FILTER BAR */}
