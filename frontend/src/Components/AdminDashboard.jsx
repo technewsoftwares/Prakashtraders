@@ -1816,12 +1816,13 @@ export default function AdminDashboard() {
       );
 
       setOrders(orderData);
-      console.log("DASHBOARD ORDER RESPONSE:", res.data);
-      setOrders(
-        Array.isArray(res.data)
-          ? res.data
-          : res.data.results || []
+      console.table(
+        res.data.map((order) => ({
+          status: order.status,
+          total_amount: order.total_amount
+        }))
       );
+      
     } catch (error) {
       console.error("Failed to fetch dashboard orders:", error);
       setOrders([]);
