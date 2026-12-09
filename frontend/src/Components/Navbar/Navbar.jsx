@@ -209,6 +209,23 @@ const Navbar = () => {
 
                          </div>
                         )}
+                        {/* CORPORATE GIFTING LINK */}
+<div className="border-b border-gray-800">
+  <Link
+    to="/#corporate-gifting"
+    onClick={() => {
+      setIsOpen(false);
+      setOpenCategory(null);
+    }}
+    className="w-full flex justify-between items-center px-4 py-3 hover:text-black hover:bg-emerald-400 rounded-md transition-all"
+  >
+    <span className={menuLinkStyle}>
+      Corporate Gifting
+    </span>
+
+    <FaChevronRight className="w-3 h-3 text-gray-500" />
+  </Link>
+</div>
                       </div>
 
 
