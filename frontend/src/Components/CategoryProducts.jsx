@@ -253,7 +253,6 @@ const CategoryProducts = () => {
         {/* Title */}
         <h1 className="text-xl md:text-3xl font-bold text-center py-8 tracking-tight uppercase">
           {decodedCategory.toLowerCase() === "all products" ? "All" : decodedCategory}{" "}
-          <span className="text-emerald-400">Products</span>
         </h1>
 
         {/* Horizontal filter bar */}
