@@ -1,6 +1,6 @@
 
-import React, { useState } from "react";
-import axios from "axios";
+import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";import axios from "axios";
 import { Link } from "react-router-dom";
 import {
   Building2,
@@ -21,6 +21,24 @@ const BusinessIntroduction = () => {
     enquiry_type: "Corporate Gifting",
     message: "",
   });
+  const location = useLocation();
+
+useEffect(() => {
+  if (location.hash === "#corporate-gifting") {
+    const timer = setTimeout(() => {
+      const section = document.getElementById("corporate-gifting");
+
+      if (section) {
+        section.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      }
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }
+}, [location]);
 
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("");
@@ -86,9 +104,11 @@ const BusinessIntroduction = () => {
   const whatsappMessage = encodeURIComponent(
     "Hello Prakash Traders, I would like to enquire about your corporate and institutional services."
   );
-
   return (
-    <section className="bg-black text-white">
+    <section
+      id="corporate-gifting"
+      className="bg-black text-white scroll-mt-24"
+    >
       <div className="max-w-7xl mx-auto px-5 py-16 md:py-20">
         <div className="text-center max-w-3xl mx-auto mb-12">
           <p className="text-emerald-700 font-semibold tracking-widest uppercase text-sm mb-3">
