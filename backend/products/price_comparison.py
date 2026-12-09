@@ -98,34 +98,37 @@ def extract_specs(text):
 
 def check_specifications(product_text, competitor_title):
 
+    # Use the product name as the primary source
+    # instead of the full description.
     required_specs = extract_specs(product_text)
+
     competitor_specs = extract_specs(competitor_title)
 
     for spec_name, required_values in required_specs.items():
 
         competitor_values = competitor_specs.get(spec_name)
 
-        # Missing competitor specifications are unknown,
-        # not automatically a mismatch.
+        # If competitor information is unavailable,
+        # don't automatically reject the product.
         if not competitor_values:
             continue
 
-        for required_value, required_unit in required_values:
+        # At least one matching value is sufficient.
+        matching = any(
+            required_value == competitor_value
+            and required_unit == competitor_unit
 
-            for competitor_value, competitor_unit in competitor_values:
+            for required_value, required_unit in required_values
 
-                if required_unit != competitor_unit:
-                    continue
+            for competitor_value, competitor_unit in competitor_values
+        )
 
-                if required_value != competitor_value:
-
-                    print(
-                        f"[SPEC MISMATCH] {spec_name}: "
-                        f"{required_value} vs {competitor_value}",
-                        flush=True
-                    )
-
-                    return False
+        if not matching:
+            print(
+                f"[SPEC MISMATCH] {spec_name}",
+                flush=True
+            )
+            return False
 
     return True
 
@@ -247,12 +250,15 @@ def get_price_comparison(product):
     # Search using existing database fields.
     # No new database fields required.
 
-    query_parts = [
+     query_parts = [
         brand,
         product_name,
         category,
-        description[:250],
     ]
+    
+    query = " ".join(
+        value for value in query_parts if value
+    )
 
     query = " ".join(
         value for value in query_parts if value
@@ -378,9 +384,8 @@ def get_price_comparison(product):
         # --------------------------------
         # SPECIFICATION MATCHING
         # --------------------------------
-
         if not check_specifications(
-            product_information,
+            product_name,
             title
         ):
 
