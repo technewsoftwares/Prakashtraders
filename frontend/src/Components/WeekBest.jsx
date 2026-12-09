@@ -10,7 +10,7 @@ const API = API_BASE;
 const ProductSkeleton = () => {
   return (
     <div className="relative shrink-0">
-      <div className="relative w-[165px] sm:w-64 bg-[#000000] border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 flex flex-col h-[280px] sm:h-[400px] overflow-hidden">
+      <div className="relative w-[165px] sm:w-64 bg-[#000000] border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 flex flex-col h-[320px] sm:h-[440px] overflow-hidden">
 
         {/* Wishlist + Cart skeleton buttons */}
         <div className="absolute top-3 right-3 z-20 flex flex-col gap-2">
@@ -19,7 +19,7 @@ const ProductSkeleton = () => {
         </div>
 
         {/* IMAGE SKELETON */}
-        <div className="flex-none w-full h-36 sm:h-56 mb-2 sm:mb-4 flex items-center justify-center bg-zinc-900 rounded-lg animate-pulse">
+        <div className="flex-none w-full aspect-square mb-3 sm:mb-4 flex items-center justify-center bg-zinc-900 rounded-lg animate-pulse">
           <div className="w-24 h-24 sm:w-40 sm:h-40 bg-zinc-800 rounded-lg" />
         </div>
 
@@ -105,7 +105,7 @@ const WeekBest = () => {
       if (img.includes("res.cloudinary.com") && img.includes("/upload/")) {
         return img.replace(
           "/upload/",
-          "/upload/f_auto,q_auto,w_500/"
+          "/upload/f_auto,q_auto,w_600,h_600,c_pad,b_white/"
         );
       }
   
@@ -222,13 +222,13 @@ const WeekBest = () => {
 
             return (
               <div key={id} className="relative group shrink-0 snap-start">
-                <Link to={`/product/${id}`}>
-                    <div className="relative w-[165px] sm:w-64 bg-[#000000] border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 hover:bg-black transition-all flex flex-col h-[280px] sm:h-[400px] overflow-hidden">
+                                    <div className="relative w-[165px] sm:w-64 bg-[#000000] border border-white/20 rounded-xl sm:rounded-2xl p-2 sm:p-4 hover:bg-black transition-all flex flex-col h-[320px] sm:h-[440px] overflow-hidden">
                     
                     <div className="absolute top-3 right-3 z-20 flex flex-col gap-2">
                       
                       {/* Wishlist Button */}
                       <button
+                        type="button"
                         onClick={(e) => handleAddToWishlist(e, product)}
                         className="p-2  bg-zinc-800/80 backdrop-blur-md hover:bg-white hover:text-red-500 text-white rounded-full shadow-lg transition-all transform hover:scale-110 border border-white/10"
                         title="Add to Wishlist"
@@ -240,6 +240,7 @@ const WeekBest = () => {
 
                       {/* Cart Button - UPDATED to bg-black */}
                       <button
+                        type="button"
                         onClick={(e) => handleAddToCart(e, product)}
                         className="p-2 bg-black hover:bg-white hover:text-emerald-600 text-white rounded-full shadow-lg transition-all transform hover:scale-110 border border-white/10"
                         title="Add to Cart"
@@ -250,38 +251,39 @@ const WeekBest = () => {
                       </button>
                     </div>
 
+            <Link to={`/product/${id}`} className="flex flex-col flex-1 min-h-0">
             {/* IMAGE */}
-            <div className="flex-none w-full h-36 sm:h-56 mb-2 sm:mb-4 flex items-center justify-center bg-white/5 rounded-lg overflow-hidden">
+            <div className="relative flex-none w-full aspect-square mb-3 sm:mb-4 flex items-center justify-center bg-white rounded-lg overflow-hidden">
               {displayImage ? (
                 <img
                   src={displayImage}
                   alt={name || "Product image"}
-                  width="220"
-                  height="220"
+                  width="600"
+                  height="600"
                   loading="lazy"
                   decoding="async"
-                  className="w-full h-full object-contain p-2 transition-transform group-hover:scale-105"
+                  className="block w-full h-full object-contain p-2 sm:p-3 transition-transform duration-300 group-hover:scale-105"
                   onError={(e) => {
                     e.currentTarget.style.display = "none";
+                    e.currentTarget.nextElementSibling.style.display = "flex";
                   }}
                 />
-              ) : (
-                <div className="text-zinc-500 text-xs">
-                  No Image
-                </div>
-              )}
+              ) : null}
+              <div className="absolute inset-0 items-center justify-center text-zinc-500 text-xs bg-white" style={{ display: displayImage ? "none" : "flex" }}>
+                No Image Available
+              </div>
             </div>
 
 
                     {/* DETAILS */}
-                    <div className="flex flex-col gap-1 sm:gap-2">
-                      <h1 className="text-[12px] sm:text-[15px] font-medium line-clamp-2 text-white/90">
+                    <div className="flex flex-col flex-1 min-h-0 gap-1 sm:gap-2">
+                      <h1 className="h-[36px] sm:h-[44px] shrink-0 text-[12px] sm:text-[15px] leading-[18px] sm:leading-[22px] font-medium line-clamp-2 text-white/90">
                         {name}
                       </h1>
 
                       {/* PRICE */}
                      <div className="flex items-center gap-2">
-                      {original_price && original_price > price && (
+                      {original_price && Number(original_price) > Number(price) && (
                         <span className="text-xs sm:text-sm text-zinc-400 line-through font-medium">
                           ₹{Number(original_price).toLocaleString("en-IN")}
                         </span>
@@ -317,7 +319,7 @@ const WeekBest = () => {
 
                       {/* DESCRIPTION */}
                       {description && (
-                        <ul className="flex flex-col gap-1 mt-2">
+                        <ul className="flex flex-col gap-1 mt-2 overflow-hidden min-h-0">
                          {String(description)
                             .split("\n")
                             .slice(0, 3)
@@ -326,15 +328,15 @@ const WeekBest = () => {
                                 key={index}
                                 className="text-[11px] text-zinc-400 flex items-start gap-2"
                               >
-                                <span className="w-1.5 h-1.5 bg-emerald-500 rounded-full mt-1"></span>
-                                {line}
+                                <span className="w-1.5 h-1.5 shrink-0 bg-emerald-500 rounded-full mt-1"></span>
+                                <span className="line-clamp-2">{line}</span>
                               </li>
                             ))}
                         </ul>
                       )}
                     </div>
-                  </div>
                 </Link>
+                  </div>
               </div>
             );
           })}
