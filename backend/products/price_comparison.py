@@ -485,4 +485,4 @@ def get_price_comparison(product):
     )
 
     return unique_results
-```
+
