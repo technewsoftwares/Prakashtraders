@@ -129,9 +129,20 @@ const CategoryProducts = () => {
         const isAllProducts =
           decodedCategory.trim().toLowerCase() === "all products";
 
+        const categoryMapping = {
+          "washing machines": "Washing Machine",
+        };
+
+        const backendCategory =
+          categoryMapping[decodedCategory.trim().toLowerCase()] ||
+          decodedCategory;
+
         const productsUrl = isAllProducts
           ? `${API}/api/products/`
-          : `${API}/api/products/?category=${encodeURIComponent(decodedCategory)}`;
+          : `${API}/api/products/?category=${encodeURIComponent(backendCategory)}`;
+
+        console.log("Category:", backendCategory);
+        console.log("API URL:", productsUrl);
 
         const res = await fetch(productsUrl, {
           signal: controller.signal,
