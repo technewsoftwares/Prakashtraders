@@ -14,13 +14,18 @@ TARGET_STORES = [
 
 def get_price_comparison(product):
 
-    # Step 1: Check API key
-    api_key = os.getenv("SERPAPI_API_KEY")
+    print("[PRICE COMPARISON] Started", flush=True)
+
+    # 1. Check API key
+    api_key = os.getenv("SERPAPI_API_KEY", "").strip()
 
     if not api_key:
-        raise ValueError("SERPAPI_API_KEY is missing in Render environment variables")
+        print("[ERROR] SERPAPI_API_KEY is missing", flush=True)
+        raise ValueError("SERPAPI_API_KEY is missing")
 
-    # Step 2: Build product search query
+    print("[SUCCESS] API key is configured", flush=True)
+
+    # 2. Build search query
     query = " ".join(
         str(value).strip()
         for value in [product.brand, product.name]
@@ -30,7 +35,9 @@ def get_price_comparison(product):
     if not query:
         raise ValueError("Product name is missing")
 
-    # Step 3: Prepare SerpApi request
+    print(f"[QUERY] {query}", flush=True)
+
+    # 3. Prepare request
     params = {
         "engine": "google_shopping",
         "q": query,
@@ -40,41 +47,67 @@ def get_price_comparison(product):
         "api_key": api_key,
     }
 
-    # Step 4: Send request
-    response = requests.get(
-        SERPAPI_URL,
-        params=params,
-        timeout=30
+    # 4. Send request
+    try:
+        print("[REQUEST] Connecting to SerpApi", flush=True)
+
+        response = requests.get(
+            SERPAPI_URL,
+            params=params,
+            timeout=30
+        )
+
+    except requests.exceptions.Timeout:
+        print("[ERROR] SerpApi connection timeout", flush=True)
+        raise RuntimeError("SerpApi connection timeout") from None
+
+    except requests.exceptions.RequestException as exc:
+        print(
+            f"[ERROR] Connection failed: {type(exc).__name__}",
+            flush=True
+        )
+        raise RuntimeError("SerpApi connection failed") from None
+
+    print(
+        f"[HTTP STATUS] {response.status_code}",
+        flush=True
     )
 
-    if response.status_code == 429:
-        raise RuntimeError(
-            "SerpApi rate limit or search quota reached (HTTP 429)"
-        )
-
     if response.status_code == 401:
-        raise RuntimeError(
-            "SerpApi authentication failed (HTTP 401)"
-        )
+        raise RuntimeError("Invalid SerpApi API key")
+
+    if response.status_code == 429:
+        raise RuntimeError("SerpApi search quota or rate limit reached")
 
     if not response.ok:
         raise RuntimeError(
-            f"SerpApi request failed (HTTP {response.status_code})"
+            f"SerpApi HTTP error: {response.status_code}"
         )
-    data = response.json()
 
-    # SerpApi can return an API error even with HTTP 200
+    # 5. Parse response
+    try:
+        data = response.json()
+    except ValueError:
+        print("[ERROR] Invalid JSON response", flush=True)
+        raise RuntimeError("Invalid SerpApi JSON response") from None
+
     if data.get("error"):
-        raise ValueError(f"SerpApi error: {data['error']}")
+        print("[ERROR] SerpApi returned an API error", flush=True)
+        raise RuntimeError("SerpApi returned an API error")
 
     shopping_results = data.get("shopping_results") or []
 
     if not isinstance(shopping_results, list):
-        raise ValueError("Invalid shopping results format from SerpApi")
+        raise ValueError("Invalid shopping results format")
+
+    print(
+        f"[RESULTS] Shopping results: {len(shopping_results)}",
+        flush=True
+    )
 
     results = []
 
-    # Step 6: Process shopping results
+    # 6. Process competitor results
     for item in shopping_results:
 
         store = str(item.get("source") or "").strip()
@@ -93,7 +126,10 @@ def get_price_comparison(product):
 
         try:
             price = float(
-                str(raw_price).replace(",", "").replace("₹", "").strip()
+                str(raw_price)
+                .replace(",", "")
+                .replace("₹", "")
+                .strip()
             )
         except (ValueError, TypeError):
             continue
@@ -109,9 +145,11 @@ def get_price_comparison(product):
             "link": item.get("product_link"),
         })
 
-    # Step 7: Sort prices
-    results.sort(
-        key=lambda x: x["price"]
+    results.sort(key=lambda x: x["price"])
+
+    print(
+        f"[SUCCESS] Competitor results: {len(results)}",
+        flush=True
     )
 
     return results
