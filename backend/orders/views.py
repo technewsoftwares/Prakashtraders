@@ -94,7 +94,7 @@ def create_order(request):
         
         try:
             send_brevo_email(
-                to_email="kabilandina11@gmail.com",
+                to_email="sathishns1011@gmail.com",
                 subject="🛒 New Order Received",
                 message=admin_message
             )
