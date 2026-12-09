@@ -186,6 +186,76 @@ class ProductViewSet(viewsets.ModelViewSet):
                 "Computer Accessories",
             ],
         }
+        
+        # Individual category aliases
+        individual_categories = [
+            ["Sofa", "Sofas", "Sofa Set", "Sofa Sets"],
+            ["Bed", "Beds", "Cot", "Cots"],
+            ["Mattress", "Mattresses"],
+            ["Dining Table", "Dining Tables", "Dining Set", "Dining Sets"],
+            ["Chair", "Chairs"],
+            ["Table", "Tables"],
+            ["Wardrobe", "Wardrobes"],
+            ["Cupboard", "Cupboards", "Almirah", "Almirahs"],
+            ["TV Unit", "TV Units"],
+            ["Study Table", "Study Tables"],
+            ["Recliner", "Recliners"],
+            ["Dressing Table", "Dressing Tables"],
+
+            # Kitchen Appliances
+            ["Mixer Grinder", "Mixer Grinders"],
+            ["Wet Grinder", "Wet Grinders"],
+            ["Gas Stove", "Gas Stoves"],
+            ["Induction Stove", "Induction Stoves",
+             "Induction Cooktop", "Induction Cooktops"],
+            ["Electric Kettle", "Electric Kettles"],
+            ["Rice Cooker", "Rice Cookers"],
+            ["Microwave Oven", "Microwave Ovens"],
+            ["Pressure Cooker", "Pressure Cookers"],
+            ["Air Fryer", "Air Fryers"],
+            ["Juicer", "Juicers"],
+            ["Toaster", "Toasters"],
+            ["Chimney", "Chimneys"],
+            ["Food Processor", "Food Processors"],
+
+            # Home Appliances
+            ["Refrigerator", "Refrigerators", "Fridge", "Fridges"],
+            ["Washing Machine", "Washing Machines"],
+            ["Air Conditioner", "Air Conditioners", "AC"],
+            ["Air Cooler", "Air Coolers", "Cooler", "Coolers"],
+            ["Fan", "Fans"],
+            ["Ceiling Fan", "Ceiling Fans"],
+            ["Table Fan", "Table Fans"],
+            ["Water Heater", "Water Heaters", "Geyser", "Geysers"],
+            ["Water Purifier", "Water Purifiers"],
+            ["Vacuum Cleaner", "Vacuum Cleaners"],
+            ["Iron", "Irons", "Iron Box", "Iron Boxes"],
+            ["Inverter", "Inverters"],
+            ["Air Purifier", "Air Purifiers"],
+
+            # Digital Products
+            ["Television", "Televisions", "TV", "TVs",
+             "LED TV", "LED TVs", "Smart TV", "Smart TVs"],
+            ["Mobile", "Mobiles", "Mobile Phone",
+             "Mobile Phones", "Smartphone", "Smartphones"],
+            ["Laptop", "Laptops"],
+            ["Computer", "Computers"],
+            ["Tablet", "Tablets"],
+            ["Home Theatre", "Home Theatres",
+             "Home Theater", "Home Theaters"],
+            ["Speaker", "Speakers"],
+            ["Soundbar", "Soundbars"],
+            ["Headphone", "Headphones"],
+            ["Smart Watch", "Smart Watches"],
+            ["Camera", "Cameras"],
+            ["Printer", "Printers"],
+        ]
+
+        # Register every category alias
+        for aliases in individual_categories:
+            for alias in aliases:
+                category_groups[alias.lower()] = aliases
+
 
         # Brand filtering
         if brand:
