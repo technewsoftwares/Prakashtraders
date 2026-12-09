@@ -4,11 +4,11 @@ import Carousel from "react-multi-carousel";
 
 import "react-multi-carousel/lib/styles.css";
 
-import slider1 from "../assets/images/slider0.jpeg";
-import slider2 from "../assets/images/slider1.jpeg";
-import slider4 from "../assets/images/slider3.jpeg";
-import slider5 from "../assets/images/slider4.jpeg";
-import slider6 from "../assets/images/slider5.png";
+import slider1 from "../assets/images/slider5.png";
+import slider2 from "../assets/images/slider0.jpeg";
+import slider4 from "../assets/images/slider1.jpeg";
+import slider5 from "../assets/images/slider3.jpeg";
+import slider6 from "../assets/images/slider4.jpeg";
 
 const Slider = () => {
   const responsive = {
