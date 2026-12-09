@@ -8,9 +8,6 @@ const CategoryProducts = () => {
   const { category } = useParams();
   const navigate = useNavigate();
 
-  if (!category) {
-    return <div className="h-screen bg-[#0a0a0a]"></div>;
-  }
 
   // API URL
   const API = API_BASE;
@@ -38,8 +35,8 @@ const CategoryProducts = () => {
   const [sortOrder, setSortOrder] = useState("");
 
   // Helper functions
-  const toFullImageUrl = (img, width = 500) => {
-    if (!img) return "https://via.placeholder.com/150";
+  const toFullImageUrl = (img, width = 600) => {
+    if (!img || typeof img !== "string") return "";
 
     // Cloudinary image
     if (img.includes("/upload/")) {
@@ -247,13 +244,15 @@ const CategoryProducts = () => {
     navigate(`/product/${productId}`);
   };
 
+  if (!category) return <div className="h-screen bg-[#0a0a0a]" />;
+
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-zinc-100 pb-10">
       <div className="container mx-auto px-2 md:px-4">
 
         {/* Title */}
         <h1 className="text-xl md:text-3xl font-bold text-center py-8 tracking-tight uppercase">
-          {decodedCategory}{" "}
+          {decodedCategory.toLowerCase() === "all products" ? "All" : decodedCategory}{" "}
           <span className="text-emerald-400">Products</span>
         </h1>
 
@@ -355,22 +354,22 @@ const CategoryProducts = () => {
 
         {/* Products */}
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-0.5 md:gap-6 bg-zinc-800 md:bg-transparent">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-6 items-stretch">
 
             {[...Array(8)].map((_, index) => (
               <div
                 key={index}
-                className="group bg-zinc-900 md:rounded-2xl overflow-hidden relative block"
+                className="group bg-zinc-900 rounded-xl md:rounded-2xl overflow-hidden relative block"
               >
-                <div className="flex flex-row md:flex-col h-full">
+                <div className="flex flex-col h-full">
 
                   {/* Image skeleton */}
-                  <div className="relative w-1/3 md:w-full bg-black p-3 md:p-6 flex items-center justify-center">
-                    <div className="w-full h-28 md:h-48 bg-zinc-800 rounded-lg animate-pulse" />
+                  <div className="relative w-full aspect-square bg-zinc-800 p-3 flex items-center justify-center shrink-0">
+                    <div className="w-full h-full bg-zinc-700 rounded-lg animate-pulse" />
                   </div>
 
                   {/* Details skeleton */}
-                  <div className="w-2/3 md:w-full p-4 flex flex-col justify-between border-l border-zinc-800 md:border-l-0">
+                  <div className="w-full p-2 sm:p-4 flex flex-col flex-1 min-w-0">
 
                     <div>
 
@@ -393,7 +392,7 @@ const CategoryProducts = () => {
                     </div>
 
                     {/* Price + buttons */}
-                    <div className="mt-4 flex flex-col gap-3">
+                    <div className="mt-auto pt-4 flex flex-col gap-3">
 
                       {/* Price */}
                       <div className="flex items-center gap-2">
@@ -402,7 +401,7 @@ const CategoryProducts = () => {
                       </div>
 
                       {/* Buttons */}
-                      <div className="hidden md:flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <div className="flex-1 h-8 bg-zinc-800 rounded-lg animate-pulse" />
                         <div className="flex-1 h-8 bg-zinc-800 rounded-lg animate-pulse" />
                       </div>
@@ -422,22 +421,20 @@ const CategoryProducts = () => {
             </span>
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-0.5 md:gap-6 bg-zinc-800 md:bg-transparent">
+          <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 md:gap-6 items-stretch">
             {filteredData.map((product) => {
               const validImage = getFirstValidImage(product);
               const fullImageUrl = toFullImageUrl(validImage);
 
               return (
-                <Link
+                <article
                   key={product.id}
-                  to={`/product/${product.id}`}
-                  state={{ product }}
-                  className="group bg-zinc-900 md:rounded-2xl overflow-hidden hover:bg-zinc-800/50 transition-all duration-300 md:border md:border-zinc-800 md:hover:border-zinc-600 relative block"
+                  className="group bg-zinc-900 rounded-xl md:rounded-2xl overflow-hidden hover:bg-zinc-800/50 transition-all duration-300 border border-zinc-800 md:hover:border-zinc-600 relative block"
                 >
-                  <div className="flex flex-row md:flex-col h-full">
+                  <div className="flex flex-col h-full">
 
                     {/* Image container */}
-                    <div className="relative w-1/3 md:w-full bg-black backdrop-blur-sm p-3 md:p-6 flex items-center justify-center">
+                    <div className="relative w-full aspect-square bg-white p-2 md:p-4 flex items-center justify-center overflow-hidden shrink-0">
 
                       {/* Wishlist button */}
                       <button
@@ -463,31 +460,40 @@ const CategoryProducts = () => {
                         </svg>
                       </button>
 
-                      <img
-                        src={fullImageUrl}
-                        alt={product.name}
-                        className="h-28 md:h-48 w-full object-contain transition-transform duration-500 group-hover:scale-110"
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src =
-                            "https://via.placeholder.com/150";
-                        }}
-                      />
+                      <Link to={`/product/${product.id}`} state={{ product }} className="absolute inset-0 p-2 md:p-4 flex items-center justify-center">
+                      {fullImageUrl && (
+                        <img
+                          key={fullImageUrl}
+                          src={fullImageUrl}
+                          alt={product.name || "Product image"}
+                          width={600}
+                          height={600}
+                          loading="lazy"
+                          decoding="async"
+                          className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+                          onError={(e) => {
+                            e.currentTarget.style.display = "none";
+                            e.currentTarget.nextElementSibling.style.display = "flex";
+                          }}
+                        />
+                      )}
+                      <div className="absolute inset-0 items-center justify-center text-zinc-500 text-xs" style={{ display: fullImageUrl ? "none" : "flex" }}>
+                        No Image Available
+                      </div>
+                      </Link>
                     </div>
 
                     {/* Details */}
-                    <div className="w-2/3 md:w-full p-4 flex flex-col justify-between border-l border-zinc-800 md:border-l-0">
+                    <div className="w-full p-2 sm:p-4 flex flex-col flex-1 min-w-0">
                       <div>
 
                         {/* Product name */}
-                        <h2 className="text-sm md:text-base font-medium line-clamp-2 leading-snug text-zinc-200">
-                          {product.name}
+                        <h2 className="text-sm md:text-base font-medium line-clamp-2 h-10 md:h-12 leading-5 md:leading-6 overflow-hidden text-zinc-200">
+                          <Link to={`/product/${product.id}`} state={{ product }}>{product.name}</Link>
                         </h2>
 
                         {/* Rating */}
-                        {(product.rating > 0 ||
-                          product.reviews_count > 0) && (
-                          <div className="flex items-center mt-1.5 gap-2">
+                        <div className="flex items-center mt-1.5 gap-2 h-6">
 
                             {product.rating > 0 && (
                               <span className="bg-green-700 text-white px-1.5 py-0.5 rounded text-[10px] font-bold">
@@ -499,13 +505,12 @@ const CategoryProducts = () => {
                               ({product.reviews_count || 0} Reviews)
                             </span>
                           </div>
-                        )}
 
                         {/* Description */}
-                        <div className="mt-3 hidden md:block">
+                        <div className="mt-3 hidden md:block h-[76px] overflow-hidden">
                           <ul className="flex flex-col gap-2 mt-2">
-                            {product.description
-                              ?.split("\n")
+                            {String(product.description || "")
+                              .split("\n")
                               .filter(
                                 (line) => line.trim() !== ""
                               )
@@ -527,9 +532,9 @@ const CategoryProducts = () => {
                       </div>
 
                       {/* Price + actions */}
-                      <div className="mt-4 flex flex-col gap-3">
+                      <div className="mt-auto pt-4 flex flex-col gap-3">
 
-                        <div className="flex items-baseline gap-2">
+                        <div className="flex flex-wrap items-baseline gap-2 min-h-[48px] sm:min-h-[32px]">
                           {product.original_price &&
                             Number(product.original_price) >
                               Number(product.price) && (
@@ -549,7 +554,7 @@ const CategoryProducts = () => {
                           </span>
                         </div>
 
-                        <div className="hidden md:flex gap-2">
+                        <div className="flex flex-col sm:flex-row gap-2">
 
                           <button
                             onClick={(e) =>
@@ -558,7 +563,7 @@ const CategoryProducts = () => {
                                 product.id
                               )
                             }
-                            className="flex-1 text-[11px] py-2 rounded-lg bg-zinc-800 text-white hover:bg-zinc-700 transition"
+                            className="flex-1 text-[11px] min-h-[36px] py-2 rounded-lg bg-zinc-800 text-white hover:bg-zinc-700 transition"
                           >
                             View
                           </button>
@@ -567,7 +572,7 @@ const CategoryProducts = () => {
                             onClick={(e) =>
                               handleAddToCart(e, product)
                             }
-                            className="flex-1 text-[11px] py-2 rounded-lg bg-emerald-500 text-black font-semibold hover:bg-emerald-400 transition"
+                            className="flex-1 text-[11px] min-h-[36px] py-2 rounded-lg bg-emerald-500 text-black font-semibold hover:bg-emerald-400 transition"
                           >
                             Add to Cart
                           </button>
@@ -576,7 +581,7 @@ const CategoryProducts = () => {
                       </div>
                     </div>
                   </div>
-                </Link>
+                </article>
               );
             })}
           </div>
