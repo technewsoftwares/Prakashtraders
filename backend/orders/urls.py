@@ -1,6 +1,6 @@
 
 from django.urls import path
-
+from .views import shiprocket_serviceability
 from .views import (
     create_order,
     verify_payment,
@@ -54,5 +54,10 @@ urlpatterns = [
         "admin/shiprocket/test/",
         test_shiprocket_connection,
         name="shiprocket-test"
+    ),
+    path(
+        "admin/shiprocket/serviceability/",
+        shiprocket_serviceability,
+        name="shiprocket-serviceability"
     ),
 ]
