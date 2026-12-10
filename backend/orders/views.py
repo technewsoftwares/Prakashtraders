@@ -17,6 +17,8 @@ from rest_framework.decorators import (
     authentication_classes,
     permission_classes,
 )
+from .shiprocket import check_serviceability
+from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -825,6 +827,83 @@ def test_shiprocket_connection(request):
         return Response({
             "success": False,
             "message": "Unexpected Shiprocket error",
+        }, status=500)
+
+        
+# =====================================
+# SHIPROCKET SERVICEABILITY API
+# =====================================
+
+class ServiceabilityInputSerializer(
+    serializers.Serializer
+):
+    pincode = serializers.RegexField(
+        regex=r"^[1-9][0-9]{5}$"
+    )
+
+    weight = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=3,
+        min_value=Decimal("0.001")
+    )
+
+    length = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0.01")
+    )
+
+    breadth = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0.01")
+    )
+
+    height = serializers.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        min_value=Decimal("0.01")
+    )
+
+
+@api_view(["POST"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAdminUser])
+def shiprocket_serviceability(request):
+
+    serializer = ServiceabilityInputSerializer(
+        data=request.data
+    )
+
+    serializer.is_valid(raise_exception=True)
+
+    data = serializer.validated_data
+
+    try:
+
+        result = check_serviceability(
+            delivery_pincode=data["pincode"],
+            weight=float(data["weight"]),
+            length=float(data["length"]),
+            breadth=float(data["breadth"]),
+            height=float(data["height"]),
+            cod=0
+        )
+
+        return Response(result, status=200)
+
+    except RuntimeError as error:
+
+        return Response({
+            "success": False,
+            "message": str(error)
+        }, status=503)
+
+    except Exception:
+
+        return Response({
+            "success": False,
+            "message": "Unable to check serviceability"
         }, status=500)
 
 
