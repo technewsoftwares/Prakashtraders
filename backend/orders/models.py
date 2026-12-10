@@ -22,8 +22,35 @@ class Order(models.Model):
     default="",
     blank=True
 )
+    
+    email = models.EmailField(
+        max_length=254,
+        blank=True,
+        default=""
+    )
+
     address = models.TextField()
+
+    city = models.CharField(
+        max_length=100,
+        blank=True,
+        default=""
+    )
+
+    district = models.CharField(
+        max_length=100,
+        blank=True,
+        default=""
+    )
+
+    state = models.CharField(
+        max_length=100,
+        blank=True,
+        default=""
+    )
+
     pincode = models.CharField(max_length=10)
+
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(
         max_length=10,
