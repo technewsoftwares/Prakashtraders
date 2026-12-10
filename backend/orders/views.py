@@ -130,17 +130,29 @@ def create_order(request):
         if response.status_code not in (200, 201):
             return JsonResponse(result, status=response.status_code)
 
+        
         order = Order.objects.create(
             user=request.user,
             order_id=order_id,
             cashfree_order_id=order_id,
             name=data.get("name", ""),
             mobile=data.get("mobile", ""),
+            email=(
+                data.get("email")
+                or request.user.email
+                or ""
+            ),
+
             address=data.get("address", ""),
+            city=data.get("city", ""),
+            district=data.get("district", ""),
+            state=data.get("state", ""),
             pincode=data.get("pincode", ""),
+
             total_amount=amount,
             status="PENDING"
         )
+
 
         OrderTracking.objects.create(
             order=order,
@@ -392,6 +404,9 @@ def verify_payment(request):
             "error": str(e)
         }, status=500)
 
+@api_view(["GET"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAdminUser])    
 def admin_orders(request):
     if request.method != "GET":
         return JsonResponse({"error": "GET required"}, status=400)
@@ -407,8 +422,12 @@ def admin_orders(request):
             "order_id": order.order_id,
             "name": order.name,
             "mobile": order.mobile, 
+            "email": order.email,
             "address": order.address,
-             "pincode": order.pincode, 
+            "city": order.city,
+            "district": order.district,
+            "state": order.state,
+            "pincode": order.pincode, 
             "total_amount": float(order.total_amount),
             "status": order.status,
             "created_at": order.created_at.isoformat(),
