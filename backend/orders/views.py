@@ -9,7 +9,8 @@ from django.db import transaction as db_transaction
 from django.http import JsonResponse
 from django.utils.html import escape
 from django.views.decorators.csrf import csrf_exempt
-
+from .shiprocket import get_shiprocket_token
+from rest_framework.permissions import IsAdminUser
 from accounts.brevo import send_brevo_email
 from rest_framework.decorators import (
     api_view,
@@ -777,6 +778,55 @@ def update_order_tracking(request, order_id):
     except Exception as e:
         print("❌ UPDATE TRACKING ERROR:", str(e))
         traceback.print_exc()
+
+
+
+# =====================================
+# SHIPROCKET CONNECTION TEST
+# =====================================
+
+@api_view(["POST"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAdminUser])
+def test_shiprocket_connection(request):
+
+    try:
+        token = get_shiprocket_token(
+            force_refresh=True
+        )
+
+        return Response({
+            "success": True,
+            "message": "Shiprocket connected successfully",
+            "token_received": bool(token),
+        }, status=200)
+
+    except RuntimeError as error:
+
+        print(
+            "SHIPROCKET ERROR:",
+            str(error),
+            flush=True
+        )
+
+        return Response({
+            "success": False,
+            "message": str(error),
+        }, status=503)
+
+    except Exception as error:
+
+        print(
+            "SHIPROCKET UNEXPECTED ERROR:",
+            type(error).__name__,
+            flush=True
+        )
+
+        return Response({
+            "success": False,
+            "message": "Unexpected Shiprocket error",
+        }, status=500)
+
 
         return Response(
             {"detail": "Unable to update order tracking."},
