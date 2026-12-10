@@ -1,20 +1,28 @@
 import json
 import uuid
+import traceback
+from decimal import Decimal, InvalidOperation
+
 import requests
-import os
 from django.conf import settings
+from django.db import transaction as db_transaction
 from django.http import JsonResponse
-from .models import Order, Transaction
-from rest_framework.views import APIView
-from django.contrib.auth.models import User
-from accounts.brevo import send_brevo_email
-from rest_framework.response import Response
-from .models import Order, OrderItem, Transaction, OrderTracking
+from django.utils.html import escape
 from django.views.decorators.csrf import csrf_exempt
+
+from accounts.brevo import send_brevo_email
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
 from rest_framework.permissions import IsAuthenticated
-from django.contrib.auth.decorators import login_required
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework.decorators import api_view, authentication_classes, permission_classes
+
+from .models import Order, OrderItem, OrderTracking, Transaction
+
 
 # CREATE ORDER
 
@@ -116,7 +124,7 @@ def create_order(request):
 
         result = response.json()
 
-        if response.status_code != 200:
+        if response.status_code not in (200, 201):
             return JsonResponse(result, status=response.status_code)
 
         order = Order.objects.create(
@@ -161,21 +169,167 @@ def create_order(request):
             "error": str(e)
         }, status=500)
 
+def send_payment_confirmation_emails(order, transaction_id):
+    """
+    Send payment confirmation to the customer's registered Django account
+    email and to the admin. The current Order model has no checkout-email
+    field, so order.user.email is used.
+    """
+    customer_email = order.user.email.strip() if order.user and order.user.email else ""
+
+    item_rows = []
+    for item in order.items.all():
+        item_rows.append(
+            f"""
+            <tr>
+                <td>{escape(item.product_name)}</td>
+                <td>{item.quantity}</td>
+                <td>₹{item.price}</td>
+            </tr>
+            """
+        )
+
+    items_html = "".join(item_rows) or "<tr><td colspan='3'>No items found</td></tr>"
+
+    message = f"""
+    <html>
+    <body>
+        <h2>Payment Successful!</h2>
+        <p>Your payment has been successfully received.</p>
+        <h3>Order Details</h3>
+        <p><b>Order ID:</b> {escape(order.order_id)}</p>
+        <p><b>Transaction ID:</b> {escape(str(transaction_id))}</p>
+        <p><b>Customer:</b> {escape(order.name)}</p>
+        <p><b>Mobile:</b> {escape(order.mobile)}</p>
+        <h3>Products</h3>
+        <table border="1" cellpadding="8" cellspacing="0">
+            <thead>
+                <tr><th>Product</th><th>Quantity</th><th>Price</th></tr>
+            </thead>
+            <tbody>{items_html}</tbody>
+        </table>
+        <h3>Total Paid: ₹{order.total_amount}</h3>
+        <p>Thank you for shopping with Prakash Traders!</p>
+    </body>
+    </html>
+    """
+
+    if customer_email:
+        try:
+            send_brevo_email(
+                to_email=customer_email,
+                subject="Payment Successful - Prakash Traders",
+                message=message,
+            )
+            print("CUSTOMER PAYMENT EMAIL SENT:", customer_email)
+        except Exception:
+            print("CUSTOMER PAYMENT EMAIL FAILED")
+            traceback.print_exc()
+    else:
+        print("CUSTOMER EMAIL SKIPPED: registered account email is empty")
+
+    try:
+        send_brevo_email(
+            to_email="sathishns1011@gmail.com",
+            subject="Payment Received - New Paid Order",
+            message=message,
+        )
+        print("ADMIN PAYMENT EMAIL SENT")
+    except Exception:
+        print("ADMIN PAYMENT EMAIL FAILED")
+        traceback.print_exc()
+
+
+def process_successful_payment(order_id, payment_id, amount=None):
+    """
+    Mark an order paid and send confirmation emails only on the first
+    transition to PAID. The row lock prevents webhook and verify-payment
+    requests from sending duplicate emails for the same order.
+    """
+    if not payment_id:
+        raise ValueError("Cashfree payment ID is missing")
+
+    should_send_email = False
+
+    with db_transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .select_related("user")
+            .get(order_id=order_id)
+        )
+
+        existing_transaction = Transaction.objects.filter(order=order).first()
+
+        already_paid = (
+            order.status == "PAID"
+            or (
+                existing_transaction is not None
+                and existing_transaction.status == "PAID"
+            )
+        )
+
+        try:
+            payment_amount = (
+                Decimal(str(amount))
+                if amount is not None
+                else order.total_amount
+            )
+        except (InvalidOperation, TypeError, ValueError):
+            payment_amount = order.total_amount
+
+        if existing_transaction:
+            existing_transaction.transaction_id = str(payment_id)
+            existing_transaction.amount = payment_amount
+            existing_transaction.status = "PAID"
+            existing_transaction.save(
+                update_fields=["transaction_id", "amount", "status"]
+            )
+            transaction_obj = existing_transaction
+        else:
+            transaction_obj = Transaction.objects.create(
+                order=order,
+                transaction_id=str(payment_id),
+                amount=payment_amount,
+                status="PAID",
+            )
+
+        if order.status != "PAID":
+            order.status = "PAID"
+            order.save(update_fields=["status"])
+
+        should_send_email = not already_paid
+
+    # Send after the database transaction commits.
+    if should_send_email:
+        send_payment_confirmation_emails(
+            order=order,
+            transaction_id=transaction_obj.transaction_id,
+        )
+
+    return order, transaction_obj
 
 
 # VERIFY PAYMENT
-
 @csrf_exempt
 def verify_payment(request):
+
     try:
+
         if request.method != "POST":
-            return JsonResponse({"error": "POST required"}, status=400)
+            return JsonResponse(
+                {"error": "POST required"},
+                status=400
+            )
 
         data = json.loads(request.body)
+
         order_id = data.get("order_id")
 
         if not order_id:
-            return JsonResponse({"error": "Order ID required"}, status=400)
+            return JsonResponse(
+                {"error": "Order ID required"},
+                status=400
+            )
 
         headers = {
             "x-client-id": settings.CASHFREE_CLIENT_ID,
@@ -189,49 +343,47 @@ def verify_payment(request):
             timeout=30
         )
 
+        response.raise_for_status()
+
         payments = response.json()
 
         successful_payment = next(
             (
-                payment
-                for payment in payments
+                payment for payment in payments
                 if payment.get("payment_status") == "SUCCESS"
             ),
             None
         )
 
         if not successful_payment:
+
             return JsonResponse({
                 "status": "PENDING"
             })
 
-        order = Order.objects.get(order_id=order_id)
-
-        Transaction.objects.update_or_create(
-            order=order,
-            defaults={
-                "transaction_id": successful_payment.get("cf_payment_id"),
-                "amount": order.total_amount,
-                "status": "PAID"
-            }
+        order, transaction_obj = process_successful_payment(
+            order_id=order_id,
+            payment_id=successful_payment.get("cf_payment_id"),
+            amount=successful_payment.get("payment_amount")
         )
-
-        order.status = "PAID"
-        order.save(update_fields=["status"])
 
         return JsonResponse({
             "status": "PAID",
             "order_id": order.order_id,
-            "payment_status": "SUCCESS"
+            "payment_status": "SUCCESS",
+            "transaction_id": transaction_obj.transaction_id
         })
 
     except Order.DoesNotExist:
+
         return JsonResponse({
             "error": "Order not found"
         }, status=404)
 
     except Exception as e:
+
         print("VERIFY PAYMENT ERROR:", str(e))
+        traceback.print_exc()
 
         return JsonResponse({
             "error": str(e)
@@ -350,33 +502,24 @@ def payment_webhook(request):
         # -----------------------------------------
 
         if payment_status == "SUCCESS":
-
-            transaction, created = Transaction.objects.update_or_create(
-                order=order,
-                defaults={
-                    "transaction_id": cf_payment_id,
-                    "amount": payment_amount or order.total_amount,
-                    "status": "PAID"
-                }
+        
+            order, transaction_obj = process_successful_payment(
+                order_id=cashfree_order_id,
+                payment_id=cf_payment_id,
+                amount=payment_amount
             )
-
-            order.status = "PAID"
-            order.save(update_fields=["status"])
-
+        
             print("========================================")
-            print("✅ PAYMENT SUCCESS")
+            print("PAYMENT SUCCESS")
             print("Order ID:", order.order_id)
-            print("Cashfree Order ID:", order.cashfree_order_id)
-            print("Transaction ID:", transaction.transaction_id)
-            print("Transaction Created:", created)
+            print("Transaction ID:", transaction_obj.transaction_id)
             print("Order Status:", order.status)
             print("========================================")
-
+        
             return JsonResponse({
                 "status": "PAID",
                 "order_id": order.order_id,
-                "cashfree_order_id": order.cashfree_order_id,
-                "transaction_id": transaction.transaction_id
+                "transaction_id": transaction_obj.transaction_id
             }, status=200)
 
         # -----------------------------------------
