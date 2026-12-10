@@ -1,3 +1,6 @@
+import hmac
+import hashlib
+import base64
 import json
 import uuid
 import traceback
@@ -29,8 +32,6 @@ from .models import Order, OrderItem, OrderTracking, Transaction
 
 # CREATE ORDER
 
-import traceback
-
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
@@ -38,7 +39,6 @@ def create_order(request):
     try:
         data = json.loads(request.body)
         items = data.get("items", [])
-        print("REQUEST DATA:", data)
 
         amount = float(data.get("amount", 0))
 
@@ -59,7 +59,6 @@ def create_order(request):
             }
         }
 
-        print("CASHFREE PAYLOAD:", payload)
 
         headers = {
             "x-client-id": settings.CASHFREE_CLIENT_ID,
@@ -123,7 +122,6 @@ def create_order(request):
         )
 
         print("CASHFREE STATUS:", response.status_code)
-        print("CASHFREE RESPONSE:", response.text)
 
         result = response.json()
 
@@ -284,13 +282,14 @@ def process_successful_payment(order_id, payment_id, amount=None):
         )
 
         try:
-            payment_amount = (
-                Decimal(str(amount))
-                if amount is not None
-                else order.total_amount
-            )
+            payment_amount = Decimal(str(amount))
         except (InvalidOperation, TypeError, ValueError):
-            payment_amount = order.total_amount
+            raise ValueError("Invalid payment amount")
+
+        if not payment_amount.is_finite() or payment_amount <= 0:
+            raise ValueError("Invalid payment amount")
+        if payment_amount != order.total_amount:
+            raise ValueError("Payment amount does not match order total")
 
         if existing_transaction:
             existing_transaction.transaction_id = str(payment_id)
@@ -447,6 +446,20 @@ def admin_orders(request):
 
     return JsonResponse(response, safe=False)
 
+def verify_cashfree_signature(request):
+    signature = request.headers.get("x-webhook-signature", "")
+    timestamp = request.headers.get("x-webhook-timestamp", "")
+    secret = settings.CASHFREE_CLIENT_SECRET
+    if not signature or not timestamp or not secret:
+        return False
+    expected = base64.b64encode(hmac.new(
+        secret.encode("utf-8"),
+        timestamp.encode("utf-8") + request.body,
+        hashlib.sha256,
+    ).digest()).decode("utf-8")
+    return hmac.compare_digest(expected, signature)
+
+
 @csrf_exempt
 def payment_webhook(request):
     try:
@@ -456,11 +469,13 @@ def payment_webhook(request):
                 status=405
             )
 
+        if not verify_cashfree_signature(request):
+            return JsonResponse({"error": "Invalid webhook signature"}, status=401)
+
         data = json.loads(request.body)
 
         print("========================================")
         print("🔥 CASHFREE WEBHOOK RECEIVED")
-        print("WEBHOOK DATA:", data)
         print("========================================")
 
         event_type = data.get("type")
@@ -572,7 +587,9 @@ def payment_webhook(request):
             "error": str(e)
         }, status=500)
 
-@csrf_exempt
+@api_view(["DELETE"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAdminUser])
 def delete_order(request, order_id):
     if request.method != "DELETE":
         return JsonResponse({"error": "DELETE required"}, status=400)
@@ -799,6 +816,10 @@ def update_order_tracking(request, order_id):
     except Exception as e:
         print("❌ UPDATE TRACKING ERROR:", str(e))
         traceback.print_exc()
+        return Response(
+            {"detail": "Unable to update order tracking."},
+            status=500
+        )
 
 
 
@@ -924,9 +945,3 @@ def shiprocket_serviceability(request):
             "success": False,
             "message": "Unable to check serviceability"
         }, status=500)
-
-
-        return Response(
-            {"detail": "Unable to update order tracking."},
-            status=500
-        )
