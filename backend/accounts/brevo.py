@@ -4,6 +4,10 @@ from django.conf import settings
 
 def send_brevo_email(to_email, subject, message):
 
+    if not to_email:
+        print("EMAIL SKIPPED: No recipient email")
+        return False
+
     url = "https://api.brevo.com/v3/smtp/email"
 
     headers = {
@@ -18,16 +22,13 @@ def send_brevo_email(to_email, subject, message):
             "email": "kabilandina11@gmail.com"
         },
         "to": [
-            {
-                "email": to_email
-            }
+            {"email": to_email}
         ],
         "subject": subject,
         "htmlContent": f"""
         <html>
         <body>
-        <h2>{subject}</h2>
-        <p>{message}</p>
+            {message}
         </body>
         </html>
         """
@@ -37,9 +38,12 @@ def send_brevo_email(to_email, subject, message):
         url,
         headers=headers,
         json=payload,
+        timeout=20
     )
 
-    print(response.status_code)
-    print(response.text)
+    print("BREVO STATUS:", response.status_code)
+    print("BREVO RESPONSE:", response.text)
 
     response.raise_for_status()
+
+    return True
