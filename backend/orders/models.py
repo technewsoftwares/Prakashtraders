@@ -136,3 +136,111 @@ class OrderTracking(models.Model):
 
     def __str__(self):
         return f"{self.order.order_id} - {self.status}"
+
+
+class ShiprocketShipment(models.Model):
+
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.PROTECT,
+        related_name="shiprocket_shipment"
+    )
+
+    shiprocket_order_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True
+    )
+
+    shipment_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True
+    )
+
+    awb_code = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True
+    )
+
+    courier_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True
+    )
+
+    courier_name = models.CharField(
+        max_length=150,
+        blank=True,
+        default=""
+    )
+
+    shipping_status = models.CharField(
+        max_length=100,
+        default="NOT_CREATED"
+    )
+
+    shipping_charge = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0
+    )
+
+    weight = models.DecimalField(
+        max_digits=10,
+        decimal_places=3,
+        null=True,
+        blank=True
+    )
+
+    length = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    breadth = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    height = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
+
+    tracking_url = models.URLField(
+        max_length=1000,
+        blank=True,
+        null=True
+    )
+
+    label_url = models.URLField(
+        max_length=1000,
+        blank=True,
+        null=True
+    )
+
+    pickup_scheduled = models.BooleanField(
+        default=False
+    )
+
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    updated_at = models.DateTimeField(
+        auto_now=True
+    )
+
+    def __str__(self):
+        return f"{self.order.order_id} - {self.shipping_status}"
+
