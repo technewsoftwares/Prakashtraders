@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { load } from "@cashfreepayments/cashfree-js";
 import { API_BASE } from "../Config";
@@ -22,6 +22,14 @@ const Payment = () => {
   });
    
   const [isPincodeValid, setIsPincodeValid] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const paymentLock = useRef(false);
+
+  useEffect(() => {
+  if (!location.state || !location.state.items) {
+    navigate("/cart", { replace: true });
+  }
+}, [location, navigate]);
 
   // 🚨 SAFETY CHECK
   if (!cartItems || cartItems.length === 0) {
@@ -133,9 +141,13 @@ const totalMRP = cartItems.reduce(
     return;
    }  
 
+  if (paymentLock.current) return;
+  paymentLock.current = true;
+  setIsProcessing(true);
+
   try {
   const res = await axiosInstance.post("/api/create-order/", {
-    amount: totalPayable,
+    amount: totalPayable.toFixed(2),
     name: address.name,
     mobile: address.mobile,
     email: localStorage.getItem("user_email") || "",
@@ -144,7 +156,10 @@ const totalMRP = cartItems.reduce(
     city: address.city,
     district: address.district,
     state: address.state,
-    items: cartItems,
+    items: cartItems.map((item) => ({
+      id: item.id,
+      qty: Number(item.qty ?? 1),
+    })),
   });
 
   const data = res.data;
@@ -200,15 +215,14 @@ const totalMRP = cartItems.reduce(
     console.error("DATA:", error.response.data);
   }
 
-  alert("Please Login to proceed futher.");
+  alert(error.response?.data?.error || error.response?.data?.detail || "Unable to process payment. Please try again.");
+} finally {
+  paymentLock.current = false;
+  setIsProcessing(false);
 }
   };
 
-useEffect(() => {
-  if (!location.state || !location.state.items) {
-    navigate("/cart", { replace: true });
-  }
-}, [location, navigate]);
+
 
   
   const isFormValid =
@@ -451,14 +465,14 @@ useEffect(() => {
               {/* PAY BUTTON */}
               <button
                 onClick={handlePayment}
-                disabled={!isFormValid}
+                disabled={!isFormValid || isProcessing}
                 className={`mt-6 w-full py-4 rounded-2xl font-black text-lg transition-all ${
                   isFormValid
                     ? "bg-emerald-500 hover:bg-emerald-400 text-black cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.4)]"
                     : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
                 }`}
               >
-                {isFormValid ? "PROCEED TO PAY" : "ENTER ADDRESS TO PAY"}
+                {isProcessing ? "PROCESSING PAYMENT..." : isFormValid ? "PROCEED TO PAY" : "ENTER ADDRESS TO PAY"}
               </button>
               
               <p className="text-center text-zinc-600 text-xs mt-4">
