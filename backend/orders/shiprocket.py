@@ -180,6 +180,9 @@ def check_serviceability(
     return {
         "serviceable": bool(available_couriers),
         "pickup_pincode": pickup_pincode,
+        "delivery_pincode": delivery_pincode,
+        "available_couriers": available_couriers,
+    }
 
 
 # =====================================
@@ -521,8 +524,4 @@ def cancel_shiprocket_order(order_id):
             "ids": [int(order_id)]
         }
     )
-
-        "delivery_pincode": delivery_pincode,
-        "available_couriers": available_couriers,
-    }
 
