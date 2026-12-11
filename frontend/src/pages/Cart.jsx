@@ -2,7 +2,7 @@
 import React, { useContext } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { IoTrashOutline } from "react-icons/io5";
-import { ShopContext } from "../Context/ShopContext";
+import { ShopContext } from "../Context/Context";
 
 const Cart = () => {
   const { cartItems, removeFromCart } =
