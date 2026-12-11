@@ -180,6 +180,155 @@ def check_serviceability(
     return {
         "serviceable": bool(available_couriers),
         "pickup_pincode": pickup_pincode,
+
+
+# =====================================
+# PREPARE SHIPROCKET ORDER
+# =====================================
+
+def prepare_shiprocket_order(
+    order,
+    weight,
+    length,
+    breadth,
+    height
+):
+
+    pickup_location = os.getenv(
+        "SHIPROCKET_PICKUP_LOCATION", ""
+    ).strip()
+
+    if not pickup_location:
+        raise ValueError(
+            "Shiprocket pickup location is missing."
+        )
+
+    if order.status != "PAID":
+        raise ValueError(
+            "Only paid orders can be shipped."
+        )
+
+    if order.tracking_updates.filter(
+        status__in=["CANCELLED", "DELIVERED", "SHIPPED",
+                    "OUT_FOR_DELIVERY"]
+    ).exists():
+        raise ValueError(
+            "This order is not eligible for shipment creation."
+        )
+
+    required_fields = {
+        "Customer name": order.name,
+        "Mobile number": order.mobile,
+        "Email": order.email,
+        "Address": order.address,
+        "City": order.city,
+        "State": order.state,
+        "Pincode": order.pincode,
+    }
+
+    for field, value in required_fields.items():
+
+        if not str(value or "").strip():
+            raise ValueError(f"{field} is missing.")
+
+    if not (
+        len(order.pincode) == 6
+        and order.pincode.isascii()
+        and order.pincode.isdigit()
+        and order.pincode[0] != "0"
+    ):
+        raise ValueError("Invalid delivery pincode.")
+
+    if not (
+        len(order.mobile) == 10
+        and order.mobile.isascii()
+        and order.mobile.isdigit()
+    ):
+        raise ValueError("Invalid mobile number.")
+
+    from decimal import Decimal
+
+    dimensions = [
+        Decimal(str(value))
+        for value in [weight, length, breadth, height]
+    ]
+
+    if any(
+        not value.is_finite() or value <= 0
+        for value in dimensions
+    ):
+        raise ValueError("Invalid package measurements.")
+
+    order_items = []
+    subtotal = Decimal("0.00")
+
+    for item in order.items.all():
+
+        if not item.product_name.strip():
+            raise ValueError("Product name is missing.")
+
+        if item.quantity <= 0 or item.price <= 0:
+            raise ValueError("Invalid order item.")
+
+        subtotal += item.price * item.quantity
+
+        order_items.append({
+            "name": item.product_name,
+            "sku": f"PT-ITEM-{item.id}",
+            "units": item.quantity,
+            "selling_price": float(item.price),
+            "discount": 0,
+            "tax": 0,
+            "hsn": ""
+        })
+
+    if not order_items:
+        raise ValueError("Order contains no products.")
+
+    if subtotal != order.total_amount:
+        raise ValueError(
+            "Order item total does not match payment amount."
+        )
+
+    payload = {
+        "order_id": order.order_id,
+        "order_date": order.created_at.strftime(
+            "%Y-%m-%d %H:%M"
+        ),
+        "pickup_location": pickup_location,
+
+        "billing_customer_name": order.name,
+        "billing_last_name": "",
+        "billing_address": order.address,
+        "billing_address_2": "",
+        "billing_city": order.city,
+        "billing_pincode": order.pincode,
+        "billing_state": order.state,
+        "billing_country": "India",
+        "billing_email": order.email,
+        "billing_phone": order.mobile,
+
+        "shipping_is_billing": True,
+
+        "order_items": order_items,
+
+        "payment_method": "Prepaid",
+
+        "shipping_charges": 0,
+        "giftwrap_charges": 0,
+        "transaction_charges": 0,
+        "total_discount": 0,
+
+        "sub_total": float(subtotal),
+
+        "length": float(dimensions[1]),
+        "breadth": float(dimensions[2]),
+        "height": float(dimensions[3]),
+        "weight": float(dimensions[0]),
+    }
+
+    return payload
+
         "delivery_pincode": delivery_pincode,
         "available_couriers": available_couriers,
     }
