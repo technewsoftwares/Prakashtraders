@@ -1,43 +1,100 @@
+
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Package, Calendar, IndianRupee, ShoppingBag } from "lucide-react";
+
+import {
+  Package,
+  Calendar,
+  IndianRupee,
+  ShoppingBag,
+  Truck,
+  MapPin,
+  RefreshCw,
+} from "lucide-react";
+
 import axiosInstance from "../axiosInstance";
 
 const MyOrders = () => {
+
   const navigate = useNavigate();
+
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // FETCH CUSTOMER ORDERS
 
+  const fetchOrders = async () => {
+
+    setLoading(true);
+    setError("");
+
+    try {
+
+      const response = await axiosInstance.get(
+        "/api/my-orders/"
+      );
+
+      setOrders(
+        Array.isArray(response.data)
+          ? response.data
+          : []
+      );
+
+    } catch (error) {
+
+      setError(
+        "Unable to load your orders. Please try again."
+      );
+
+    } finally {
+
+      setLoading(false);
+
+    }
+  };
 
   useEffect(() => {
     fetchOrders();
   }, []);
 
-  const fetchOrders = async () => {
-  try {
-    const res = await axiosInstance.get("/api/my-orders/");
+  // PRICE FORMAT
 
-    setOrders(res.data);
-  } catch (err) {
-    console.error("MY ORDERS ERROR:", err);
-    setError("Unable to load your orders.");
-  } finally {
-    setLoading(false);
-  }
-};
+  const formatPrice = (amount) => {
 
-  const formatDate = (date) => {
-    return new Date(date).toLocaleDateString("en-IN", {
-      day: "numeric",
-      month: "long",
-      year: "numeric",
-    });
+    return Number(amount || 0).toLocaleString(
+      "en-IN",
+      {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }
+    );
+
   };
 
+  // DATE FORMAT
+
+  const formatDate = (date) => {
+
+    if (!date) return "Not available";
+
+    return new Date(date).toLocaleDateString(
+      "en-IN",
+      {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      }
+    );
+
+  };
+
+  // PAYMENT STATUS COLOR
+
   const statusColor = (status) => {
+
     switch (status) {
+
       case "PAID":
         return "bg-green-100 text-green-700";
 
@@ -49,275 +106,521 @@ const MyOrders = () => {
 
       default:
         return "bg-slate-100 text-slate-700";
+
     }
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex justify-center items-center bg-slate-50">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-14 w-14 border-b-4 border-indigo-600 mx-auto"></div>
+  // CUSTOMER FRIENDLY SHIPPING STATUS
 
-          <p className="mt-5 font-semibold text-slate-600">
+  const shippingStatus = (order) => {
+
+    const status = order.shipment?.shipping_status;
+
+    if (order.status === "PENDING") {
+      return "Awaiting Payment";
+    }
+
+    if (order.status === "FAILED") {
+      return "Order Requires Attention";
+    }
+
+    const labels = {
+
+      NOT_CREATED: "Awaiting Shipment",
+
+      CREATING: "Preparing Shipment",
+
+      CREATED: "Shipment Created",
+
+      AWB_ASSIGNED: "Courier Assigned",
+
+      PICKUP_SCHEDULED: "Pickup Scheduled",
+
+      SHIPPED: "Shipped",
+
+      IN_TRANSIT: "In Transit",
+
+      OUT_FOR_DELIVERY: "Out for Delivery",
+
+      DELIVERED: "Delivered",
+
+      CANCELLED: "Cancelled",
+
+      CANCELLATION_REQUESTED:
+        "Cancellation Requested",
+
+      REVIEW_REQUIRED:
+        "Shipment Under Review",
+
+    };
+
+    return (
+      labels[status] ||
+      status?.replaceAll("_", " ") ||
+      "Awaiting Shipment"
+    );
+
+  };
+
+  // LOADING SCREEN
+
+  if (loading) {
+
+    return (
+
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+
+        <div className="text-center">
+
+          <div className="w-12 h-12 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mx-auto mb-4" />
+
+          <p className="text-slate-600 font-semibold">
             Loading your orders...
           </p>
+
         </div>
+
       </div>
+
     );
   }
+
+  // ERROR SCREEN
 
   if (error) {
-    return (
-      <div className="min-h-screen flex justify-center items-center bg-slate-50">
-        <div className="bg-white p-8 rounded-xl shadow text-center">
 
-          <h2 className="text-xl font-bold text-red-600">
+    return (
+
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+
+        <div className="bg-white rounded-2xl shadow-sm p-8 text-center">
+
+          <p className="text-red-600 font-semibold mb-5">
             {error}
-          </h2>
-
-        </div>
-      </div>
-    );
-  }
-
-  if (orders.length === 0) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex justify-center items-center">
-
-        <div className="text-center">
-
-          <ShoppingBag
-            className="mx-auto text-slate-300"
-            size={90}
-          />
-
-          <h2 className="mt-5 text-2xl font-bold">
-            No Orders Yet
-          </h2>
-
-          <p className="text-slate-500 mt-2">
-            Start shopping to see your orders here.
           </p>
 
+          <button
+            onClick={fetchOrders}
+            className="bg-indigo-600 text-white px-6 py-3 rounded-xl"
+          >
+            Try Again
+          </button>
+
         </div>
 
       </div>
+
     );
   }
-    return (
-    <div className="min-h-screen bg-slate-100 py-10">
-      <div className="max-w-6xl mx-auto px-4">
 
-        {/* Header */}
-        <div className="flex items-center gap-3 mb-8">
-          <Package className="text-indigo-600" size={34} />
+  // EMPTY ORDERS
+
+  if (orders.length === 0) {
+
+    return (
+
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center px-4">
+
+        <ShoppingBag
+          size={72}
+          className="text-indigo-300 mb-6"
+        />
+
+        <h1 className="text-3xl font-bold text-slate-800 mb-3">
+          No Orders Yet
+        </h1>
+
+        <p className="text-slate-500 mb-6 text-center">
+          Your purchased products will appear here.
+        </p>
+
+        <button
+          onClick={() =>
+            navigate("/products/all-products")
+          }
+          className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 py-3 rounded-xl"
+        >
+          Start Shopping
+        </button>
+
+      </div>
+
+    );
+  }
+
+  // MAIN PAGE
+
+  return (
+
+    <div className="min-h-screen bg-slate-50 py-10 px-4 sm:px-6">
+
+      <div className="max-w-6xl mx-auto">
+
+        {/* PAGE HEADER */}
+
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+
           <div>
-            <h1 className="text-3xl font-black text-slate-900">
+
+            <h1 className="text-3xl md:text-4xl font-black text-slate-800">
               My Orders
             </h1>
-            <p className="text-slate-500">
-              {orders.length} Order{orders.length > 1 ? "s" : ""}
+
+            <p className="text-slate-500 mt-2">
+              View and track your purchased products
             </p>
+
           </div>
+
+          <button
+            onClick={fetchOrders}
+            className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-3 rounded-xl hover:bg-slate-100"
+          >
+
+            <RefreshCw size={17} />
+
+            Refresh Orders
+
+          </button>
+
         </div>
 
-        <div className="space-y-7">
+        {/* ORDER LIST */}
+
+        <div className="space-y-6">
 
           {orders.map((order) => (
 
             <div
               key={order.order_id}
-              className="bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden"
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
             >
 
               {/* ORDER HEADER */}
 
-              <div className="bg-slate-50 border-b px-7 py-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="bg-slate-50 border-b border-slate-200 p-5 sm:p-6">
 
-                <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
 
-                  <p className="text-xs text-slate-500 uppercase tracking-widest">
-                    Order ID
-                  </p>
+                  <div>
 
-                  <h2 className="font-black text-slate-800">
-                    {order.order_id}
-                  </h2>
+                    <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+                      <Package size={15} />
+                      Order ID
+                    </p>
 
-                </div>
+                    <p className="font-bold text-slate-800 break-all">
+                      {order.order_id}
+                    </p>
 
-                <div className="flex items-center gap-6 flex-wrap">
+                  </div>
 
-                  <div className="flex items-center gap-2 text-slate-600">
+                  <div>
 
-                    <Calendar size={18} />
+                    <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+                      <Calendar size={15} />
+                      Order Date
+                    </p>
 
-                    <span className="font-semibold">
+                    <p className="font-semibold text-slate-800">
                       {formatDate(order.created_at)}
+                    </p>
+
+                  </div>
+
+                  <div>
+
+                    <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+                      <IndianRupee size={15} />
+                      Order Total
+                    </p>
+
+                    <p className="font-bold text-indigo-700">
+                      ₹{formatPrice(order.total_amount)}
+                    </p>
+
+                  </div>
+
+                  <div>
+
+                    <p className="text-xs text-slate-500 mb-2">
+                      Payment Status
+                    </p>
+
+                    <span
+                      className={`inline-block px-3 py-1 rounded-full text-xs font-bold ${statusColor(
+                        order.status
+                      )}`}
+                    >
+                      {order.status}
                     </span>
 
                   </div>
 
-                  <span
-                    className={`px-4 py-2 rounded-full text-xs font-black uppercase ${statusColor(
-                      order.status
-                    )}`}
-                  >
-                    {order.status}
-                  </span>
-
                 </div>
 
               </div>
 
-              {/* PRODUCTS */}
+              {/* ORDER PRODUCTS */}
 
-              <div className="divide-y">
+              <div className="p-5 sm:p-6 space-y-5">
 
-                {order.items.map((item, index) => (
+                {(order.items || []).map(
+                  (item, index) => (
 
-                  <div
-                    key={index}
-                    className="p-6 flex flex-col md:flex-row gap-6 md:items-center justify-between"
-                  >
+                    <div
+                      key={`${order.order_id}-${index}`}
+                      className="flex flex-col sm:flex-row items-center gap-5 border-b border-slate-100 pb-5 last:border-b-0 last:pb-0"
+                    >
 
-                    {/* LEFT */}
-
-                    <div className="flex gap-5">
-
-                      <div className="w-24 h-24 rounded-2xl bg-slate-100 flex items-center justify-center overflow-hidden">
+                      <div className="w-28 h-28 bg-white border border-slate-200 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
 
                         {item.product_image ? (
+
                           <img
                             src={item.product_image}
                             alt={item.product_name}
-                            className="w-full h-full object-cover"
+                            className="w-full h-full object-contain p-2"
+                            loading="lazy"
                           />
+
                         ) : (
+
                           <Package
-                            size={45}
-                            className="text-slate-400"
-                         />
+                            size={40}
+                            className="text-slate-300"
+                          />
+
                         )}
 
                       </div>
 
-                      <div>
+                      <div className="flex-1 w-full">
 
                         <h3 className="font-bold text-lg text-slate-800">
+
                           {item.product_name}
+
                         </h3>
 
-                        <p className="text-slate-500 mt-2">
-                          Quantity :
-                          <span className="font-bold text-slate-700 ml-2">
-                            {item.quantity}
-                          </span>
+                        <p className="text-slate-500 text-sm mt-2">
+
+                          Quantity: {item.quantity}
+
                         </p>
 
-                        <div className="flex items-center gap-2 mt-3">
+                        <p className="text-indigo-600 font-semibold mt-2">
 
-                          <IndianRupee
-                            size={18}
-                            className="text-green-600"
-                          />
+                          ₹{formatPrice(item.price)}
 
-                          <span className="font-black text-green-700 text-lg">
-                            {item.price.toLocaleString("en-IN")}
-                          </span>
+                        </p>
 
-                        </div>
+                      </div>
+
+                      <div className="text-right">
+
+                        <p className="text-xs text-slate-500">
+                          Item Total
+                        </p>
+
+                        <p className="font-bold text-slate-800">
+
+                          ₹{formatPrice(
+                            Number(item.price) *
+                            Number(item.quantity)
+                          )}
+
+                        </p>
 
                       </div>
 
                     </div>
 
-                    {/* RIGHT */}
-
-                    <div className="flex flex-col items-start md:items-end gap-3">
-
-                      <div>
-
-                        <p className="text-xs uppercase text-slate-500">
-                          Payment
-                        </p>
-
-                        <span
-                          className={`inline-block mt-1 px-4 py-2 rounded-full text-xs font-black ${statusColor(
-                            order.status
-                          )}`}
-                        >
-                          {order.status}
-                        </span>
-
-                      </div>
-
-                      <div>
-
-                        <p className="text-xs uppercase text-slate-500">
-                          Total
-                        </p>
-
-                        <h2 className="font-black text-2xl text-indigo-700">
-
-                          ₹
-                          {(
-                            item.price *
-                            item.quantity
-                          ).toLocaleString("en-IN")}
-
-                        </h2>
-
-                      </div>
-
-                    </div>
-
-                  </div>
-
-                ))}
+                  )
+                )}
 
               </div>
-                            {/* ORDER FOOTER */}
 
-              <div className="border-t bg-slate-50 px-6 py-5">
+              {/* SHIPROCKET SHIPPING DETAILS */}
 
-                <div className="flex flex-col md:flex-row justify-between items-center gap-4">
+              <div className="bg-indigo-50 border-t border-indigo-100 p-5 sm:p-6">
 
-                  <div>
+                <h3 className="flex items-center gap-2 text-lg font-bold text-slate-800 mb-5">
 
-                    <p className="text-sm text-slate-500">
-                      Thank you for shopping with
+                  <Truck
+                    size={22}
+                    className="text-indigo-600"
+                  />
+
+                  Shipping Details
+
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+
+                  {/* COURIER */}
+
+                  <div className="bg-white rounded-xl p-4">
+
+                    <p className="text-xs text-slate-500 mb-2">
+                      Courier Partner
                     </p>
 
-                    <h3 className="font-bold text-indigo-700">
-                      Prakash Traders
-                    </h3>
+                    <p className="font-bold text-slate-800">
+
+                      {order.shipment?.courier_name ||
+                        "Not Assigned"}
+
+                    </p>
 
                   </div>
 
-                  <div className="flex flex-wrap gap-3">
+                  {/* AWB */}
 
-                    <button
-                      className="px-5 py-2 rounded-xl bg-indigo-600 text-white font-bold hover:bg-indigo-700 transition"
-                      onClick={() =>
-                        navigate(`/track-order/${order.order_id}`)
-                      }
-                    >
-                      Track Order
-                    </button>
+                  <div className="bg-white rounded-xl p-4">
 
-                    <button
-                      className="px-5 py-2 rounded-xl border border-indigo-600 text-indigo-600 font-bold hover:bg-indigo-50 transition"
-                      onClick={() =>
-                        alert("Buy Again feature coming soon.")
-                      }
-                    >
-                      Buy Again
-                    </button>
+                    <p className="text-xs text-slate-500 mb-2">
+                      AWB Number
+                    </p>
+
+                    <p className="font-bold text-slate-800 break-all">
+
+                      {order.shipment?.awb_code ||
+                        "Not Assigned"}
+
+                    </p>
+
+                  </div>
+
+                  {/* SHIPPING CHARGE */}
+
+                  <div className="bg-white rounded-xl p-4">
+
+                    <p className="text-xs text-slate-500 mb-2">
+                      Shipping Charge
+                    </p>
+
+                    <p className="font-bold text-green-700">
+
+                      ₹{formatPrice(
+                        order.shipping_charge
+                      )}
+
+                    </p>
+
+                  </div>
+
+                  {/* DELIVERY STATUS */}
+
+                  <div className="bg-white rounded-xl p-4">
+
+                    <p className="text-xs text-slate-500 mb-2">
+                      Delivery Status
+                    </p>
+
+                    <p className="font-bold text-indigo-700">
+
+                      {shippingStatus(order)}
+
+                    </p>
 
                   </div>
 
                 </div>
+
+                {/* PAYMENT SUMMARY */}
+
+                <div className="mt-5 border-t border-indigo-200 pt-5 space-y-3">
+
+                  <div className="flex justify-between text-sm">
+
+                    <span className="text-slate-600">
+                      Product Subtotal
+                    </span>
+
+                    <span className="font-semibold text-slate-800">
+
+                      ₹{formatPrice(
+                        order.product_subtotal ??
+                        (
+                          Number(order.total_amount || 0) -
+                          Number(order.shipping_charge || 0)
+                        )
+                      )}
+
+                    </span>
+
+                  </div>
+
+                  <div className="flex justify-between text-sm">
+
+                    <span className="text-slate-600">
+                      Shipping Charge
+                    </span>
+
+                    <span className="font-semibold text-slate-800">
+
+                      ₹{formatPrice(
+                        order.shipping_charge
+                      )}
+
+                    </span>
+
+                  </div>
+
+                  <div className="border-t border-indigo-200 pt-3 flex justify-between items-center">
+
+                    <span className="font-bold text-slate-800">
+
+                      {order.status === "PAID"
+                        ? "Total Paid"
+                        : "Order Total"}
+
+                    </span>
+
+                    <span className="text-xl font-black text-indigo-700">
+
+                      ₹{formatPrice(
+                        order.total_amount
+                      )}
+
+                    </span>
+
+                  </div>
+
+                </div>
+
+              </div>
+
+              {/* ORDER FOOTER */}
+
+              <div className="border-t border-slate-200 p-5 sm:p-6 flex flex-wrap items-center justify-end gap-3">
+
+                <button
+                  onClick={() =>
+                    navigate("/products/all-products")
+                  }
+                  className="border border-slate-300 text-slate-700 font-semibold px-5 py-3 rounded-xl hover:bg-slate-100"
+                >
+
+                  Continue Shopping
+
+                </button>
+
+                <button
+                  onClick={() =>
+                    navigate(
+                      `/track-order/${order.order_id}`
+                    )
+                  }
+                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-3 rounded-xl"
+                >
+
+                  <MapPin size={18} />
+
+                  Track Order
+
+                </button>
 
               </div>
 
@@ -330,7 +633,9 @@ const MyOrders = () => {
       </div>
 
     </div>
+
   );
+
 };
 
 export default MyOrders;
