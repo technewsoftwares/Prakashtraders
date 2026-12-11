@@ -1,3 +1,6 @@
+
+import math
+
 from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
@@ -17,7 +20,9 @@ from .shiprocket import check_serviceability
 
 
 class ShippingItemSerializer(serializers.Serializer):
+
     id = serializers.IntegerField(min_value=1)
+
     qty = serializers.IntegerField(
         min_value=1,
         max_value=100,
@@ -25,6 +30,7 @@ class ShippingItemSerializer(serializers.Serializer):
 
 
 class ShippingQuoteSerializer(serializers.Serializer):
+
     pincode = serializers.RegexField(
         regex=r"^[1-9][0-9]{5}$"
     )
@@ -41,6 +47,7 @@ def calculate_shipping(pincode, items):
     quantities = {}
 
     for item in items:
+
         product_id = item["id"]
 
         quantities[product_id] = (
@@ -48,15 +55,17 @@ def calculate_shipping(pincode, items):
             + item["qty"]
         )
 
-    # Until multi-package shipping is implemented,
-    # only quote a single physical product.
+    # Single-package shipping restriction
+
     if sum(quantities.values()) != 1:
+
         raise ValueError(
             "Contact Prakash Traders for a "
             "multi-item shipping quotation."
         )
 
     subtotal = Decimal("0.00")
+
     package = {}
 
     for product_id, quantity in quantities.items():
@@ -66,28 +75,80 @@ def calculate_shipping(pincode, items):
             is_active=True,
         ).first()
 
+        # PRODUCT AVAILABILITY
+
         if not product:
-            raise ValueError("Product unavailable.")
+
+            raise ValueError(
+                "Product unavailable."
+            )
+
+        # STOCK VALIDATION
 
         if product.stock < quantity:
-            raise ValueError("Insufficient stock.")
 
-        if product.price <= 0:
-            raise ValueError("Invalid product price.")
+            raise ValueError(
+                "Insufficient stock."
+            )
 
-        package = {
-            "weight": float(product.weight),
-            "length": float(product.length),
-            "breadth": float(product.breadth),
-            "height": float(product.height),
-        }
+        # PRICE VALIDATION
 
-        if any(value <= 0 for value in package.values()):
+        if (
+            not product.price.is_finite()
+            or product.price <= 0
+        ):
+
+            raise ValueError(
+                "Invalid product price."
+            )
+
+        # SHIPPING DIMENSIONS VERIFICATION
+
+        if not product.shipping_dimensions_verified:
+
+            raise ValueError(
+                "Shipping measurements for this product "
+                "have not been verified yet. "
+                "Please contact Prakash Traders "
+                "for delivery assistance."
+            )
+
+        # ACTUAL PACKAGE MEASUREMENTS
+
+        try:
+
+            package = {
+                "weight": float(product.weight),
+                "length": float(product.length),
+                "breadth": float(product.breadth),
+                "height": float(product.height),
+            }
+
+        except (
+            TypeError,
+            ValueError,
+            OverflowError,
+        ):
+
             raise ValueError(
                 "Package measurements are unavailable."
             )
 
+        # VALIDATE ALL MEASUREMENTS
+
+        if any(
+            not math.isfinite(value) or value <= 0
+            for value in package.values()
+        ):
+
+            raise ValueError(
+                "Invalid package measurements. "
+                "Please contact Prakash Traders."
+            )
+
         subtotal += product.price * quantity
+
+    # SHIPROCKET SERVICEABILITY
 
     result = check_serviceability(
         delivery_pincode=pincode,
@@ -103,11 +164,13 @@ def calculate_shipping(pincode, items):
     for courier in result["available_couriers"]:
 
         try:
+
             charge = Decimal(
                 str(courier["shipping_charge"])
             )
 
             if not charge.is_finite() or charge < 0:
+
                 continue
 
             charge = charge.quantize(
@@ -118,24 +181,38 @@ def calculate_shipping(pincode, items):
             InvalidOperation,
             TypeError,
             ValueError,
+            KeyError,
         ):
+
             continue
 
         if not courier.get("courier_id"):
+
             continue
 
         couriers.append({
+
             "courier_id": courier["courier_id"],
+
             "courier_name": courier["courier_name"],
+
             "shipping_charge": str(charge),
+
             "estimated_delivery_days": courier.get(
                 "estimated_delivery_days"
             ),
+
             "estimated_delivery_date": courier.get(
                 "estimated_delivery_date"
             ),
-            "total_payable": str(subtotal + charge),
+
+            "total_payable": str(
+                subtotal + charge
+            ),
+
         })
+
+    # SORT COURIERS BY SHIPPING CHARGE
 
     couriers.sort(
         key=lambda courier: Decimal(
@@ -144,11 +221,17 @@ def calculate_shipping(pincode, items):
     )
 
     return {
+
         "serviceable": bool(couriers),
+
         "pincode": pincode,
+
         "product_subtotal": str(subtotal),
+
         "package": package,
+
         "available_couriers": couriers,
+
     }
 
 
@@ -161,9 +244,12 @@ def customer_shipping_quote(request):
         data=request.data
     )
 
-    serializer.is_valid(raise_exception=True)
+    serializer.is_valid(
+        raise_exception=True
+    )
 
     try:
+
         result = calculate_shipping(
             serializer.validated_data["pincode"],
             serializer.validated_data["items"],
@@ -172,11 +258,19 @@ def customer_shipping_quote(request):
         return Response(result)
 
     except ValueError as error:
+
         return Response({
+
             "error": str(error)
+
         }, status=400)
 
     except RuntimeError:
+
         return Response({
-            "error": "Shipping service temporarily unavailable."
+
+            "error": (
+                "Shipping service temporarily unavailable."
+            )
+
         }, status=503)
