@@ -9,7 +9,7 @@ from django.db.models import Q
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.exceptions import ValidationError
 from django.core.cache import cache
 from .models import Product
 from .serializers import ProductSerializer, ProductListSerializer
@@ -31,7 +31,48 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         return [IsAdminUser()]
    
+    # Validate shipping details for administrator writes.
+    def _save_shipping_details(self, serializer):
+        fields = ("weight", "length", "breadth", "height")
+        data = serializer.validated_data
+        instance = serializer.instance
+        supplied = [field for field in fields if field in data]
+        errors = {
+            field: "Packed measurements must be greater than zero."
+            for field in supplied if data[field] is None or data[field] <= 0
+        }
+        if errors:
+            raise ValidationError(errors)
+
+        changed = instance is None or any(
+            data[field] != getattr(instance, field) for field in supplied
+        )
+        explicitly_verified = data.get("shipping_dimensions_verified") is True
+
+        if explicitly_verified:
+            if len(supplied) != len(fields):
+                raise ValidationError({
+                    "shipping_dimensions_verified":
+                        "Supply all four actual packed measurements when verifying."
+                })
+            verified = True
+        elif changed or data.get("shipping_dimensions_verified") is False:
+            verified = False
+        else:
+            verified = instance.shipping_dimensions_verified
+
+        serializer.save(shipping_dimensions_verified=verified)
+
+    def perform_create(self, serializer):
+        self._save_shipping_details(serializer)
+
+    def perform_update(self, serializer):
+        self._save_shipping_details(serializer)
+
     def get_queryset(self):
+        if self.action in ("update", "partial_update", "destroy"):
+            return Product.objects.all().order_by("id")
+
         qs = Product.objects.filter(is_active=True)
 
         brand = self.request.query_params.get("brand")
@@ -491,5 +532,3 @@ class ProductViewSet(viewsets.ModelViewSet):
                 "comparison": [],
                 "total_results": 0,
             }, status=503)
-
-
