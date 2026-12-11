@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { load } from "@cashfreepayments/cashfree-js";
-import { API_BASE } from "../Config";
 import axiosInstance from "../axiosInstance";
 
-const API = API_BASE;
 const Payment = () => {
   const location = useLocation();
   const navigate = useNavigate();
@@ -24,6 +22,19 @@ const Payment = () => {
   const [isPincodeValid, setIsPincodeValid] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const paymentLock = useRef(false);
+  const pinRequest = useRef(0);
+  const [pinLoading, setPinLoading] = useState(false);
+  const [quote, setQuote] = useState(null);
+  const [selectedCourier, setSelectedCourier] = useState("");
+  const [shippingLoading, setShippingLoading] = useState(false);
+  const [shippingError, setShippingError] = useState("");
+  const items = cartItems.map(item => ({id: item.id, qty: Number(item.qty ?? 1)}));
+  const quoteKey = JSON.stringify({pincode: address.pincode, items});
+  useEffect(() => {
+    setQuote(null);
+    setSelectedCourier("");
+    setShippingError("");
+  }, [quoteKey]);
 
   useEffect(() => {
   if (!location.state || !location.state.items) {
@@ -53,7 +64,7 @@ const Payment = () => {
     setCartItems((prevItems) =>
       prevItems.map((item) => {
         if (item.id === id) {
-          const newQty = (item.qty || 1) + delta;
+          const newQty = Number(item.qty || 1) + delta;
           // Prevent quantity from going below 1
           return { ...item, qty: newQty < 1 ? 1 : newQty };
         }
@@ -65,7 +76,7 @@ const Payment = () => {
   // 3. 🔢 LIVE CALCULATIONS
   
   // Calculate Selling Price Total (What user pays)
-const subtotal = cartItems.reduce(
+const localSubtotal = cartItems.reduce(
   (sum, item) =>
     sum + Number(item.price || 0) * Number(item.qty || 1),
   0
@@ -82,55 +93,59 @@ const totalMRP = cartItems.reduce(
 );
 
 
-  // GST REMOVED ❌
-  const totalPayable = subtotal; // Delivery is free
+  const currentQuote = quote?.key === quoteKey ? quote.data : null;
+  const couriers = currentQuote?.available_couriers || [];
+  const activeCourier = couriers.find(c => String(c.courier_id) === selectedCourier);
+  const subtotal = Number(currentQuote?.product_subtotal ?? localSubtotal);
+  const shippingCharge = Number(activeCourier?.shipping_charge ?? 0);
+  const totalPayable = subtotal + shippingCharge;
 
   const validatePincode = async (pincode) => {
-  if (pincode.length !== 6) {
+    const requestId = ++pinRequest.current;
     setIsPincodeValid(false);
-
-    setAddress((prev) => ({
-      ...prev,
-      city: "",
-      district: "",
-      state: "",
-    }));
-
-    return;
-  }
-
-  try {
-    const res = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
-    const data = await res.json();
-
-    if (data[0].Status === "Success") {
-      const postOffice = data[0].PostOffice[0];
-
+    setPinLoading(false);
+    setAddress(prev => ({...prev, pincode, city: "", district: "", state: ""}));
+    if (!/^[1-9][0-9]{5}$/.test(pincode)) return;
+    setPinLoading(true);
+    try {
+      const res = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
+      const data = await res.json();
+      if (requestId !== pinRequest.current) return;
+      const office = data?.[0]?.PostOffice?.[0];
+      if (data?.[0]?.Status !== "Success" || !office) return;
+      setAddress(prev => ({...prev, city: office.Block === "NA" ? office.Name : (office.Block || office.Name), district: office.District, state: office.State}));
       setIsPincodeValid(true);
-
-      setAddress((prev) => ({
-        ...prev,
-        city: postOffice.Block || postOffice.Name,
-        district: postOffice.District,
-        state: postOffice.State,
-      }));
-    } else {
-      setIsPincodeValid(false);
-
-      setAddress((prev) => ({
-        ...prev,
-        city: "",
-        district: "",
-        state: "",
-      }));
+    } catch {
+      if (requestId === pinRequest.current) setIsPincodeValid(false);
+    } finally {
+      if (requestId === pinRequest.current) setPinLoading(false);
     }
-  } catch (err) {
-    setIsPincodeValid(false);
-  }
-};
+  };
+
+  const checkDelivery = async () => {
+    if (!isPincodeValid || shippingLoading || paymentLock.current) return;
+    setShippingLoading(true);
+    setShippingError("");
+    setQuote(null);
+    setSelectedCourier("");
+    try {
+      const {data} = await axiosInstance.post("/api/shipping/quote/", {pincode: address.pincode, items});
+      if (!data.available_couriers?.length) {
+        setShippingError("No courier available for this package and PIN code.");
+        return;
+      }
+      setQuote({key: quoteKey, data});
+      setSelectedCourier(String(data.available_couriers[0].courier_id));
+    } catch (error) {
+      setShippingError(error.response?.data?.error || "Unable to check delivery. Please try again.");
+    } finally {
+      setShippingLoading(false);
+    }
+  };
 
   const handlePayment = async () => {
 
+    if (!activeCourier || shippingLoading) { alert("Check delivery and select a courier first."); return; }
     if (
         address.name.trim().length < 3 ||
         address.mobile.length !== 10 ||
@@ -148,6 +163,7 @@ const totalMRP = cartItems.reduce(
   try {
   const res = await axiosInstance.post("/api/create-order/", {
     amount: totalPayable.toFixed(2),
+    courier_id: activeCourier.courier_id,
     name: address.name,
     mobile: address.mobile,
     email: localStorage.getItem("user_email") || "",
@@ -185,7 +201,7 @@ const totalMRP = cartItems.reduce(
         }
       );
     
-      console.log("PAYMENT VERIFICATION:", verifyResponse.data);
+
     
       if (verifyResponse.data.status === "PAID") {
         paymentVerified = true;
@@ -208,13 +224,8 @@ const totalMRP = cartItems.reduce(
 }
 
 } catch (error) {
-  console.error("PAYMENT ERROR:", error);
-
-  if (error.response) {
-    console.error("STATUS:", error.response.status);
-    console.error("DATA:", error.response.data);
-  }
-
+  setQuote(null);
+  setSelectedCourier("");
   alert(error.response?.data?.error || error.response?.data?.detail || "Unable to process payment. Please try again.");
 } finally {
   paymentLock.current = false;
@@ -241,7 +252,7 @@ const totalMRP = cartItems.reduce(
             Review & <span className="text-emerald-500">Pay</span>
           </h1>
           <p className="text-zinc-500 text-sm mt-2">
-            Order ID: #CRM_{Math.floor(Math.random() * 100000)}
+            Confirm your address and delivery option
           </p>
         </header>
 
@@ -256,6 +267,7 @@ const totalMRP = cartItems.reduce(
 
               <div className="space-y-4">
                 <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   placeholder="Full Name"
                   className="w-full bg-zinc-800 p-4 rounded-xl border border-transparent focus:border-emerald-500 outline-none transition-all"
@@ -264,18 +276,18 @@ const totalMRP = cartItems.reduce(
                   }
                 />
                 <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   placeholder="Pincode"
                   maxLength={6}
                   className="w-full bg-zinc-800 p-4 rounded-xl border border-transparent focus:border-emerald-500 outline-none transition-all"
                   onChange={(e) => {
                     const value = e.target.value.replace(/\D/g, "");
-                    setAddress({ ...address, pincode: value });
-
-                    validatePincode(value); // 🔥 API call
+                    validatePincode(value);
                   }}
                 /> 
                 <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   placeholder="Mobile Number"
                   maxLength={10}
@@ -292,10 +304,11 @@ const totalMRP = cartItems.reduce(
                 {/* ✅ PASTE HERE */}
                 {address.pincode.length === 6 && (
                   <p className={`text-sm mt-1 ${isPincodeValid ? "text-green-500" : "text-red-500"}`}>
-                    {isPincodeValid ? "Valid Pincode ✅" : "Invalid Pincode ❌"}
+                    {pinLoading ? "Checking PIN code..." : isPincodeValid ? "Valid Pincode" : "PIN code not verified"}
                   </p>
                 )}
                 <textarea
+                  disabled={isProcessing || shippingLoading}
                   placeholder="Full Address (House No, Street, Landmark)"
                   className="w-full bg-zinc-800 p-4 rounded-xl h-32 border border-transparent focus:border-emerald-500 outline-none transition-all resize-none"
                   onChange={(e) =>
@@ -306,19 +319,7 @@ const totalMRP = cartItems.reduce(
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-2">
     
                 <input
-                  type="text"
-                  placeholder="Mobile Number"
-                  maxLength={10}
-                  className="w-full bg-zinc-800 p-4 rounded-xl border border-transparent focus:border-emerald-500 outline-none transition-all"
-                  onChange={(e) =>
-                    setAddress({
-                      ...address,
-                      mobile: e.target.value.replace(/\D/g, ""),
-                    })
-                  }
-                />
-
-                <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   value={address.city}
                   readOnly
@@ -326,6 +327,7 @@ const totalMRP = cartItems.reduce(
                   className="w-full bg-zinc-800 p-3 rounded-xl text-zinc-400"
                 />
                 <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   value={address.district}
                   readOnly
@@ -333,6 +335,7 @@ const totalMRP = cartItems.reduce(
                   className="w-full bg-zinc-800 p-3 rounded-xl text-zinc-400"
                 />
                 <input
+                  disabled={isProcessing || shippingLoading}
                   type="text"
                   value={address.state}
                   readOnly
@@ -343,6 +346,20 @@ const totalMRP = cartItems.reduce(
                 </div>
                 )}
               </div>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
+              <h3 className="text-lg font-bold mb-4">Delivery Options</h3>
+              <p className="text-zinc-400 text-sm mb-3">Shipping is calculated for one physical product per order. Contact Prakash Traders for multi-item delivery.</p>
+              <button type="button" onClick={checkDelivery} disabled={!isPincodeValid || pinLoading || shippingLoading || isProcessing} className="w-full bg-emerald-500 text-black font-bold py-3 rounded-xl disabled:opacity-50">
+                {shippingLoading ? "Checking delivery..." : "Check Available Couriers"}
+              </button>
+              {shippingError && <p role="alert" className="text-red-400 mt-3 text-sm">{shippingError}</p>}
+              {couriers.map(c => <label key={c.courier_id} className="flex items-center gap-3 border border-zinc-700 rounded-xl p-4 mt-3 cursor-pointer">
+                <input type="radio" name="courier" disabled={isProcessing} checked={selectedCourier === String(c.courier_id)} onChange={() => setSelectedCourier(String(c.courier_id))}/>
+                <div className="flex-1"><p className="font-bold">{c.courier_name}</p><p className="text-xs text-zinc-400">Estimated delivery: {c.estimated_delivery_date || (c.estimated_delivery_days ? `${c.estimated_delivery_days} days` : "Not available")}</p></div>
+                <span className="text-emerald-400 font-bold">₹{Number(c.shipping_charge).toFixed(2)}</span>
+              </label>)}
+              <p className="text-xs text-zinc-500 mt-3">Delivery dates are estimates. Rates are verified again before payment.</p>
             </div>
           </div>
 
@@ -398,6 +415,7 @@ const totalMRP = cartItems.reduce(
                           {/* ➕➖ QTY BUTTONS */}
                           <div className="flex items-center gap-3 bg-zinc-800 rounded-lg px-2 py-1">
                             <button 
+                              disabled={isProcessing || shippingLoading}
                               onClick={() => updateQuantity(item.id, -1)}
                               className="text-zinc-400 hover:text-white text-lg font-bold px-1"
                             >
@@ -405,6 +423,7 @@ const totalMRP = cartItems.reduce(
                             </button>
                             <span className="text-sm font-bold w-4 text-center">{qty}</span>
                             <button 
+                              disabled={isProcessing || shippingLoading}
                               onClick={() => updateQuantity(item.id, 1)}
                               className="text-emerald-400 hover:text-emerald-300 text-lg font-bold px-1"
                             >
@@ -454,25 +473,26 @@ const totalMRP = cartItems.reduce(
   </div>
 )}
 </div>
+              <div className="flex justify-between mt-4 text-sm"><span>Shipping charge</span><span>{activeCourier ? `₹${shippingCharge.toFixed(2)}` : "Not calculated"}</span></div>
               {/* TOTAL PAYABLE */}
               <div className="mt-6 flex justify-between items-center">
                 <span className="text-zinc-400 text-sm">Total Payable</span>
                 <span className="text-2xl font-black text-white">
-        ₹{Number(totalPayable || 0).toLocaleString("en-IN")}
+        {activeCourier ? `₹${totalPayable.toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : "Pending shipping quote"}
                 </span>
               </div>
 
               {/* PAY BUTTON */}
               <button
                 onClick={handlePayment}
-                disabled={!isFormValid || isProcessing}
+                disabled={!isFormValid || !activeCourier || shippingLoading || isProcessing}
                 className={`mt-6 w-full py-4 rounded-2xl font-black text-lg transition-all ${
-                  isFormValid
+                  isFormValid && activeCourier && !shippingLoading && !isProcessing
                     ? "bg-emerald-500 hover:bg-emerald-400 text-black cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.4)]"
                     : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
                 }`}
               >
-                {isProcessing ? "PROCESSING PAYMENT..." : isFormValid ? "PROCEED TO PAY" : "ENTER ADDRESS TO PAY"}
+                {isProcessing ? "PROCESSING PAYMENT..." : !isFormValid ? "ENTER ADDRESS TO PAY" : !activeCourier ? "SELECT DELIVERY OPTION" : "PROCEED TO PAY"}
               </button>
               
               <p className="text-center text-zinc-600 text-xs mt-4">
