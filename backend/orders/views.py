@@ -15,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from .shiprocket import get_shiprocket_token
 from rest_framework.permissions import IsAdminUser
 from accounts.brevo import send_brevo_email
+from products.models import Product
 from rest_framework.decorators import (
     api_view,
     authentication_classes,
@@ -30,6 +31,86 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from .models import Order, OrderItem, OrderTracking, Transaction
 
 
+def validate_order_items(request, items):
+
+    if not isinstance(items, list) or not items:
+        raise ValueError("Your cart is empty.")
+
+    quantities = {}
+
+    for item in items:
+
+        if not isinstance(item, dict):
+            raise ValueError("Invalid cart item.")
+
+        product_id = str(item.get("id", ""))
+        quantity = str(item.get("qty", 1))
+
+        if not product_id.isascii() or not product_id.isdigit():
+            raise ValueError("Invalid product ID.")
+
+        if not quantity.isascii() or not quantity.isdigit():
+            raise ValueError("Invalid quantity.")
+
+        product_id = int(product_id)
+        quantity = int(quantity)
+
+        if product_id <= 0 or quantity <= 0:
+            raise ValueError("Invalid product or quantity.")
+
+        quantities[product_id] = (
+            quantities.get(product_id, 0) + quantity
+        )
+
+    verified_items = []
+    total_amount = Decimal("0.00")
+
+    for product_id, quantity in quantities.items():
+
+        product = Product.objects.filter(
+            id=product_id,
+            is_active=True
+        ).first()
+
+        if not product:
+            raise ValueError("Product is not available.")
+
+        if product.stock < quantity:
+            raise ValueError(
+                f"Insufficient stock for {product.name}"
+            )
+
+        if product.price <= 0:
+            raise ValueError("Invalid product price.")
+
+        image_url = None
+
+        for image in [
+            product.image_1,
+            product.image_2,
+            product.image_3,
+            product.image_4,
+            product.image_5
+        ]:
+            if image:
+                image_url = request.build_absolute_uri(
+                    image.url
+                )
+                break
+
+        total_amount += product.price * quantity
+
+        verified_items.append({
+            "id": product.id,
+            "name": product.name,
+            "price": product.price,
+            "qty": quantity,
+            "image": image_url,
+        })
+
+    return verified_items, total_amount
+
+
 # CREATE ORDER
 
 @api_view(["POST"])
@@ -37,10 +118,39 @@ from .models import Order, OrderItem, OrderTracking, Transaction
 @permission_classes([IsAuthenticated])
 def create_order(request):
     try:
-        data = json.loads(request.body)
-        items = data.get("items", [])
+        data = request.data
 
-        amount = float(data.get("amount", 0))
+        try:
+            items, verified_amount = validate_order_items(
+                request,
+                data.get("items", [])
+            )
+
+            submitted_amount = Decimal(
+                str(data.get("amount", 0))
+            )
+
+            if not submitted_amount.is_finite():
+                raise ValueError("Invalid payment amount.")
+
+            if submitted_amount != verified_amount:
+                return JsonResponse({
+                    "error": (
+                        "Product prices have changed. "
+                        "Please refresh your cart."
+                    ),
+                    "verified_amount": str(verified_amount)
+                }, status=400)
+
+            if verified_amount > Decimal("99999999.99"):
+                raise ValueError("Order amount exceeds limit.")
+
+            amount = float(verified_amount)
+
+        except (ValueError, InvalidOperation, TypeError) as error:
+            return JsonResponse({
+                "error": str(error)
+            }, status=400)
 
         order_id = f"ORD_{uuid.uuid4().hex[:10]}"
 
@@ -146,8 +256,7 @@ def create_order(request):
             district=data.get("district", ""),
             state=data.get("state", ""),
             pincode=data.get("pincode", ""),
-
-            total_amount=amount,
+            total_amount=verified_amount,
             status="PENDING"
         )
 
@@ -324,7 +433,9 @@ def process_successful_payment(order_id, payment_id, amount=None):
 
 
 # VERIFY PAYMENT
-@csrf_exempt
+@api_view(["POST"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAuthenticated])
 def verify_payment(request):
 
     try:
@@ -335,7 +446,7 @@ def verify_payment(request):
                 status=400
             )
 
-        data = json.loads(request.body)
+        data = request.data
 
         order_id = data.get("order_id")
 
@@ -344,6 +455,13 @@ def verify_payment(request):
                 {"error": "Order ID required"},
                 status=400
             )
+        if not Order.objects.filter(
+            order_id=order_id,
+            user=request.user
+        ).exists():
+            return JsonResponse({
+                "error": "Order not found"
+            }, status=404)
 
         headers = {
             "x-client-id": settings.CASHFREE_CLIENT_ID,
