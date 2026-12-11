@@ -25,6 +25,7 @@ from .models import (
     Order,
     Transaction,
     ShiprocketShipment,
+    OrderTracking,
 )
 
 from .shiprocket import (
@@ -642,30 +643,81 @@ def manage_shipment(request, order_id, action):
 # SHIPMENT TRACKING WEBHOOK
 # =====================================
 
+# Use shipment_status_id, not current_status_id: the code sets differ.
+SHIPMENT_EVENT_MAP = {
+    6: ("SHIPPED", "SHIPPED"),
+    18: ("IN_TRANSIT", "SHIPPED"),
+    17: ("OUT_FOR_DELIVERY", "OUT_FOR_DELIVERY"),
+    7: ("DELIVERED", "DELIVERED"),
+    8: ("CANCELLED", "CANCELLED"),
+    45: ("CANCELLED", "CANCELLED"),
+    42: ("SHIPPED", "SHIPPED"),
+}
+
+TRACKING_RANK = {
+    "ORDER_PLACED": 0, "CONFIRMED": 1, "PACKED": 2,
+    "SHIPPED": 3, "IN_TRANSIT": 4,
+    "OUT_FOR_DELIVERY": 5, "DELIVERED": 6,
+}
+
+
 @api_view(["POST"])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def delivery_webhook(request):
     expected_token = os.getenv("SHIPROCKET_WEBHOOK_TOKEN", "").strip()
     supplied_token = request.headers.get("x-api-key", "").strip()
-
     if not expected_token:
-        logger.error("Webhook token not configured")
         return Response({"error": "Webhook configuration missing"}, status=503)
-
-    if not supplied_token or not hmac.compare_digest(expected_token, supplied_token):
-        logger.warning("Webhook authentication failed")
+    if not supplied_token or not hmac.compare_digest(
+        expected_token.encode("utf-8"), supplied_token.encode("utf-8")
+    ):
         return Response({"error": "Invalid webhook token"}, status=403)
 
-    logger.info("Webhook authentication successful")
-    if not hasattr(request.data, "get"):
+    if not isinstance(request.data, dict):
         return Response({"error": "Invalid payload"}, status=400)
+    awb = str(request.data.get("awb") or request.data.get("awb_code") or "").strip()
+    if not awb:
+        return Response({"success": True, "message": "Webhook connected successfully"})
+    if len(awb) > 100:
+        return Response({"error": "Invalid AWB"}, status=400)
 
-    awb_code = str(request.data.get("awb") or request.data.get("awb_code") or "").strip()
-    if not awb_code:
-        return Response({"success": True, "message": "Webhook connected successfully"}, status=200)
+    code = str(request.data.get("shipment_status_id", ""))
+    event = SHIPMENT_EVENT_MAP.get(int(code)) if code.isascii() and code.isdigit() and len(code) <= 3 else None
+    if event is None:
+        logger.info("Unsupported Shiprocket shipment status; manual review may be required")
+        return Response({"success": True, "updated": False})
+    new_status, timeline_status = event
 
-    if ShiprocketShipment.objects.filter(awb_code=awb_code).exists():
-        logger.info("Tracking notification received for known shipment")
+    with db_transaction.atomic():
+        matches = list(ShiprocketShipment.objects.select_for_update().filter(awb_code=awb)[:2])
+        if len(matches) != 1:
+            logger.warning("Shiprocket webhook AWB missing or ambiguous")
+            return Response({"success": True, "updated": False})
+        shipment = matches[0]
+        order = Order.objects.select_for_update().get(pk=shipment.order_id)
+        latest = order.tracking_updates.order_by("-created_at", "-pk").first()
+        previous = shipment.shipping_status
+        latest_status = latest.status if latest else ""
+        if previous in ("DELIVERED", "CANCELLED") or latest_status in ("DELIVERED", "CANCELLED"):
+            return Response({"success": True, "updated": False})
+        if new_status == "CANCELLED" and max(TRACKING_RANK.get(previous, -1), TRACKING_RANK.get(latest_status, -1)) >= 3:
+            logger.warning("Cancellation after dispatch requires manual review")
+            return Response({"success": True, "updated": False})
+        if new_status != "CANCELLED" and TRACKING_RANK[new_status] < max(TRACKING_RANK.get(previous, -1), TRACKING_RANK.get(latest_status, -1)):
+            return Response({"success": True, "updated": False})
+        if previous == new_status and latest_status == timeline_status:
+            return Response({"success": True, "updated": False})
 
-    return Response({"success": True, "message": "Webhook received successfully"}, status=200)
+        shipment.shipping_status = new_status
+        shipment.save(update_fields=["shipping_status", "updated_at"])
+        if latest_status != timeline_status:
+            OrderTracking.objects.create(
+                order=order,
+                status=timeline_status,
+                message="Courier update: " + new_status.replace("_", " ").title(),
+                tracking_number=awb,
+                carrier=shipment.courier_name or "",
+            )
+        # Never change payment status or issue refunds from a shipping event.
+    return Response({"success": True, "updated": True})
