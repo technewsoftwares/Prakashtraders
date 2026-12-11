@@ -5,7 +5,10 @@ import json
 import uuid
 import traceback
 from decimal import Decimal, InvalidOperation
-
+from .customer_shipping import (
+    calculate_shipping,
+    ShippingQuoteSerializer,
+)
 import requests
 from django.conf import settings
 from django.db import transaction as db_transaction
@@ -121,9 +124,56 @@ def create_order(request):
         data = request.data
 
         try:
-            items, verified_amount = validate_order_items(
+            quote_serializer = ShippingQuoteSerializer(
+                data={
+                    "pincode": data.get("pincode"),
+                    "items": data.get("items", []),
+                }
+            )
+
+            if not quote_serializer.is_valid():
+                return JsonResponse({
+                    "error": "Invalid shipping details."
+                }, status=400)
+
+            shipping_input = quote_serializer.validated_data
+
+            items, product_subtotal = validate_order_items(
                 request,
-                data.get("items", [])
+                shipping_input["items"],
+            )
+
+            quote = calculate_shipping(
+                shipping_input["pincode"],
+                shipping_input["items"],
+            )
+
+            selected_courier = next(
+                (
+                    courier
+                    for courier in quote["available_couriers"]
+                    if str(courier["courier_id"])
+                    == str(data.get("courier_id", ""))
+                ),
+                None,
+            )
+
+            if not selected_courier:
+                raise ValueError(
+                    "Please select an available courier."
+                )
+
+            if Decimal(quote["product_subtotal"]) != product_subtotal:
+                raise ValueError(
+                    "Product price changed. Refresh checkout."
+                )
+
+            shipping_charge = Decimal(
+                selected_courier["shipping_charge"]
+            )
+
+            verified_amount = (
+                product_subtotal + shipping_charge
             )
 
             submitted_amount = Decimal(
@@ -136,10 +186,10 @@ def create_order(request):
             if submitted_amount != verified_amount:
                 return JsonResponse({
                     "error": (
-                        "Product prices have changed. "
-                        "Please refresh your cart."
+                        "Product price or shipping charge changed. "
+                        "Please check delivery again."
                     ),
-                    "verified_amount": str(verified_amount)
+                    "verified_amount": str(verified_amount),
                 }, status=400)
 
             if verified_amount > Decimal("99999999.99"):
@@ -147,10 +197,21 @@ def create_order(request):
 
             amount = float(verified_amount)
 
-        except (ValueError, InvalidOperation, TypeError) as error:
+        except (
+            ValueError,
+            InvalidOperation,
+            TypeError,
+        ) as error:
+
             return JsonResponse({
                 "error": str(error)
             }, status=400)
+
+        except RuntimeError:
+
+            return JsonResponse({
+                "error": "Unable to verify shipping charge."
+            }, status=503)
 
         order_id = f"ORD_{uuid.uuid4().hex[:10]}"
 
@@ -258,9 +319,16 @@ def create_order(request):
             pincode=data.get("pincode", ""),
             total_amount=verified_amount,
             status="PENDING"
+            product_subtotal=product_subtotal,
+            shipping_charge=shipping_charge,
+            selected_courier_id=str(
+                selected_courier["courier_id"]
+            ),
+            selected_courier_name=selected_courier[
+                "courier_name"
+            ],
+            package_details=quote["package"],
         )
-
-
         OrderTracking.objects.create(
             order=order,
             status="ORDER_PLACED",
