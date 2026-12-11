@@ -44,7 +44,7 @@ export default function ShiprocketView() {
       const res = await axiosInstance.post(
         "/api/admin/shiprocket/serviceability/",
         {
-          delivery_pincode: form.delivery_pincode,
+          pincode: form.delivery_pincode,
           weight: Number(form.weight),
           length: Number(form.length),
           breadth: Number(form.breadth),
@@ -60,14 +60,28 @@ export default function ShiprocketView() {
         toast.error("No couriers available");
       }
     } catch (error) {
+      const data = error.response?.data;
+
+      console.error(
+        "Courier API Status:",
+        error.response?.status
+      );
+
+      console.error(
+        "Courier API Error:",
+        data
+      );
+
       toast.error(
-        error.response?.data?.error ||
+        data?.error ||
+        data?.pincode?.[0] ||
+        data?.detail ||
         "Unable to check courier availability"
       );
     } finally {
-      setBusy(false);
-    }
-  };
+        setBusy(false);
+      }
+    };
 
   return (
     <div className="space-y-6">
