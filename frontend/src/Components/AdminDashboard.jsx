@@ -1769,7 +1769,7 @@ export default function AdminDashboard() {
   const [isEditing, setIsEditing] = useState(false);
   
   // ✅ UPDATED FORM STATE
-  const [formData, setFormData] = useState({
+  const emptyProduct = () => ({
     name: "",
     description: "",
     category: "",
@@ -1779,7 +1779,7 @@ export default function AdminDashboard() {
     price: "",
     discount_price: "",
 
-    stock: "",
+    stock: 0,
     rating: 0,
     reviews_count: 0,
 
@@ -1789,12 +1789,14 @@ export default function AdminDashboard() {
     breadth: "",
     height: "",
     weight: "",
+    shipping_dimensions_verified: false,
     // ------------------
 
     is_active: true,
     is_best_product: false,
     created_at: new Date().toISOString().split('T')[0]
   });
+  const [formData, setFormData] = useState(emptyProduct);
 
   useEffect(() => {
   if (activeTab !== "Dashboard" || !isAuthenticated) return;
@@ -2099,6 +2101,14 @@ const compressImage = (file, maxWidth = 1200, maxHeight = 1200, quality = 0.8) =
   
 const handleSaveProduct = async (e) => {
   e.preventDefault();
+  const measurements = ["weight", "length", "breadth", "height"];
+  const validMeasurement = (value) => /^\d+(\.\d{1,2})?$/.test(String(value ?? "")) && Number(value) > 0 && Number(value) <= 999999.99;
+  const supplied = measurements.filter((key) => String(formData[key] ?? "").trim() !== "");
+  if (supplied.some((key) => !validMeasurement(formData[key])) ||
+      (formData.shipping_dimensions_verified && supplied.length !== 4)) {
+    toast.error("Enter positive packed measurements with up to two decimal places before verification.");
+    return;
+  }
 
   try {
     const token = localStorage.getItem("access_token");
@@ -2136,6 +2146,7 @@ const handleSaveProduct = async (e) => {
       "breadth",
       "height",
       "weight",
+      "shipping_dimensions_verified",
       "is_active",
       "is_best_product",
       "created_at",
@@ -2144,6 +2155,7 @@ const handleSaveProduct = async (e) => {
     normalFields.forEach((key) => {
       const value = formData[key];
 
+      if (measurements.includes(key) && !supplied.includes(key)) return;
       if (value !== null && value !== undefined) {
         form.append(key, value);
       }
@@ -2276,7 +2288,7 @@ const handleDeleteProduct = async (id) => {
 };
 
   const handleEditClick = (product) => {
-    setFormData({ ...product });
+    setFormData({ ...emptyProduct(), ...product, shipping_dimensions_verified: product.shipping_dimensions_verified === true });
     setIsEditing(true);
     setShowModal(true);
   };
@@ -2450,7 +2462,7 @@ const handleDeleteProduct = async (id) => {
                   />
                 </div>
                 <div className="flex gap-2">
-                  <button onClick={() => { setFormData({ name: "", category: "", price: "", image_url: null, stock: 0, is_active: true }); setIsEditing(false); setShowModal(true); }} className="flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 font-bold text-white hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all">
+                  <button onClick={() => { setFormData(emptyProduct()); setIsEditing(false); setShowModal(true); }} className="flex items-center gap-2 rounded-xl bg-indigo-600 px-6 py-3 font-bold text-white hover:bg-indigo-700 shadow-lg shadow-indigo-100 transition-all">
                     <Plus size={18} /> Add Item
                   </button>
                 </div>
@@ -2464,6 +2476,7 @@ const handleDeleteProduct = async (id) => {
                       <th className="px-6 py-5">Type</th>
                       <th className="px-6 py-5">Price</th>
                       <th className="px-6 py-5">Inventory Status</th>
+                      <th className="px-6 py-5">Shipping</th>
                       <th className="px-8 py-5 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -2507,6 +2520,9 @@ const handleDeleteProduct = async (id) => {
                               <span className={`h-1.5 w-1.5 rounded-full ${isReady ? 'bg-emerald-500' : 'bg-rose-500'}`}></span>
                               {isReady ? 'Ready' : 'Out'}
                             </span>
+                          </td>
+                          <td className="px-6 py-5">
+                            <span className={`rounded-full px-3 py-1 text-xs font-bold ${p.shipping_dimensions_verified === true ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{p.shipping_dimensions_verified === true ? "Verified" : "Unverified"}</span>
                           </td>
                           <td className="px-8 py-5 text-right">
                             <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -2602,58 +2618,29 @@ const handleDeleteProduct = async (id) => {
                 </div>
               </div>
 
-              {/* ✅ NEW SECTION: Dimensions & Warranty */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Warranty</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 1 Year"
-                    className="w-full rounded-xl bg-slate-100 border-none p-3 text-sm font-bold"
-                    value={formData.warranty}
-                    onChange={(e) => setFormData({ ...formData, warranty: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Length</label>
-                  <input
-                    type="text"
-                    placeholder="cm/in"
-                    className="w-full rounded-xl bg-slate-100 border-none p-3 text-sm font-bold"
-                    value={formData.length}
-                    onChange={(e) => setFormData({ ...formData, length: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Breadth</label>
-                  <input
-                    type="text"
-                    placeholder="cm/in"
-                    className="w-full rounded-xl bg-slate-100 border-none p-3 text-sm font-bold"
-                    value={formData.breadth}
-                    onChange={(e) => setFormData({ ...formData, breadth: e.target.value })}
-                  />
-                </div>
-                  <div>
-                  <label className="text-[10px] font-black text-slate-400">Height (cm)</label>
-                  <input
-                    type="number"
-                    className="w-full rounded-xl bg-slate-100 p-3 text-sm font-bold"
-                    value={formData.height}
-                    onChange={(e) => setFormData({ ...formData, height: e.target.value })}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black uppercase text-slate-400 ml-1">Weight</label>
-                  <input
-                    type="text"
-                    placeholder="kg/g"
-                    className="w-full rounded-xl bg-slate-100 border-none p-3 text-sm font-bold"
-                    value={formData.weight}
-                    onChange={(e) => setFormData({ ...formData, weight: e.target.value })}
-                  />
-                </div>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black uppercase text-slate-400">Warranty</label>
+                <input type="text" placeholder="e.g. 1 Year" className="w-full rounded-xl bg-slate-100 p-3 text-sm font-bold" value={formData.warranty ?? ""} onChange={(e) => setFormData({ ...formData, warranty: e.target.value })} />
               </div>
+              <section className="rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-black text-slate-800">Shipping Package Details</h4>
+                  <span className={`rounded-full px-3 py-1 text-xs font-bold ${formData.shipping_dimensions_verified ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-800"}`}>{formData.shipping_dimensions_verified ? "Verified (on save)" : "Unverified"}</span>
+                </div>
+                <p className="text-xs text-slate-600">Measure the final packed parcel, including packaging. Use kilograms and centimetres only. Do not verify estimated or default measurements.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {[["weight", "Packed Weight (kg)"], ["length", "Package Length (cm)"], ["breadth", "Package Breadth (cm)"], ["height", "Package Height (cm)"]].map(([key, label]) => (
+                    <div key={key} className="space-y-1">
+                      <label htmlFor={`shipping-${key}`} className="text-xs font-bold text-slate-600">{label}</label>
+                      <input id={`shipping-${key}`} type="number" min="0.01" max="999999.99" step="0.01" required={formData.shipping_dimensions_verified === true} className="w-full rounded-xl bg-white border border-slate-200 p-3 text-sm font-bold" value={formData[key] ?? ""} onChange={(e) => setFormData(prev => ({ ...prev, [key]: e.target.value, shipping_dimensions_verified: false }))} />
+                    </div>
+                  ))}
+                </div>
+                <label className="flex items-start gap-3 text-sm font-semibold text-slate-700">
+                  <input type="checkbox" className="mt-1 h-5 w-5 accent-indigo-600" checked={formData.shipping_dimensions_verified === true} onChange={(e) => setFormData(prev => ({ ...prev, shipping_dimensions_verified: e.target.checked }))} />
+                  <span>Verify Shipping Dimensions<span className="block text-xs font-normal text-slate-500">I confirm these are the actual measurements of the packed product.</span></span>
+                </label>
+              </section>
 
               {/* Ratings & Metadata */}
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
@@ -2766,4 +2753,3 @@ const handleDeleteProduct = async (id) => {
    </div>
  );
 }
-
