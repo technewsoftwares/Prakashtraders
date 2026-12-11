@@ -288,9 +288,20 @@ def prepare_shiprocket_order(
     if not order_items:
         raise ValueError("Order contains no products.")
 
-    if subtotal != order.total_amount:
+    expected_subtotal = (
+        order.product_subtotal
+        if order.product_subtotal is not None
+        else order.total_amount
+    )
+
+    if subtotal != expected_subtotal:
         raise ValueError(
-            "Order item total does not match payment amount."
+            "Product subtotal does not match order items."
+        )
+
+    if subtotal + order.shipping_charge != order.total_amount:
+        raise ValueError(
+            "Order total does not match product and shipping charges."
         )
 
     payload = {
@@ -317,7 +328,7 @@ def prepare_shiprocket_order(
 
         "payment_method": "Prepaid",
 
-        "shipping_charges": 0,
+        "shipping_charges": float(order.shipping_charge),
         "giftwrap_charges": 0,
         "transaction_charges": 0,
         "total_discount": 0,
