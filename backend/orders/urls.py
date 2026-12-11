@@ -1,6 +1,6 @@
 
 from django.urls import path
-from .views import shiprocket_serviceability
+
 from .views import (
     create_order,
     verify_payment,
@@ -11,9 +11,20 @@ from .views import (
     track_order,
     update_order_tracking,
     test_shiprocket_connection,
+    shiprocket_serviceability,
+)
+
+from .shiprocket_views import (
+    create_shipment,
+    list_shipments,
+    shipment_details,
+    manage_shipment,
+    delivery_webhook,
 )
 
 urlpatterns = [
+
+    # Existing order APIs
 
     path("create-order/", create_order),
 
@@ -49,15 +60,43 @@ urlpatterns = [
         name="admin-update-order-tracking"
     ),
 
-    # Shiprocket connection test
+    # Existing Shiprocket APIs
+
     path(
         "admin/shiprocket/test/",
-        test_shiprocket_connection,
-        name="shiprocket-test"
+        test_shiprocket_connection
     ),
+
     path(
         "admin/shiprocket/serviceability/",
-        shiprocket_serviceability,
-        name="shiprocket-serviceability"
+        shiprocket_serviceability
+    ),
+
+    # New shipment APIs
+
+    path(
+        "admin/shiprocket/shipments/",
+        list_shipments
+    ),
+
+    path(
+        "admin/shiprocket/create/<str:order_id>/",
+        create_shipment
+    ),
+
+    path(
+        "admin/shiprocket/details/<str:order_id>/",
+        shipment_details
+    ),
+
+    path(
+        "admin/shiprocket/manage/<str:order_id>/<str:action>/",
+        manage_shipment
+    ),
+
+    path(
+        "delivery-webhook/",
+        delivery_webhook,
+        name="delivery-webhook"
     ),
 ]
