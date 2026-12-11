@@ -10,6 +10,8 @@ import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import axiosInstance from "../axiosInstance";
+import ShiprocketView from "./ShiprocketView";
+import { Truck } from "lucide-react";
 
 /* ===================== CONFIG ===================== */
 import { API_BASE } from "../Config";
@@ -35,8 +37,6 @@ useEffect(() => {
   const fetchCustomers = async () => {
     try {
       const token = localStorage.getItem("access_token"); // ✅ FIXED
-
-      console.log("Token:", token); // debug
 
 const res = await axiosInstance.get(
   "/api/auth/admin-customers/"
@@ -2025,7 +2025,6 @@ const [dashboardStats, setDashboardStats] = useState({
     p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
     p.category?.toLowerCase().includes(searchTerm.toLowerCase())
   );
-  console.log("ACCESS TOKEN:", localStorage.getItem("access_token"));
 // new changes by kabi 26/8 for img size reduce purpose
 const compressImage = (file, maxWidth = 1200, maxHeight = 1200, quality = 0.8) => {
   return new Promise((resolve, reject) => {
@@ -2311,6 +2310,7 @@ const handleDeleteProduct = async (id) => {
               { name: 'Dashboard', icon: BarChart3 },
               { name: 'Products', icon: LayoutGrid },
               { name: 'Orders', icon: ShoppingBag },
+              { name: 'Shipments', icon: Truck },
               { name: 'Customers', icon: Users },
               { name: 'Corporate Enquiries', icon: Building2 },
               { name: 'Redeem', icon: Users }
@@ -2416,7 +2416,10 @@ const handleDeleteProduct = async (id) => {
           {activeTab === "Orders" && (
             <OrdersView />
           )}
-
+          {/* SHIPROCKET SHIPMENTS */}
+          {activeTab === "Shipments" && (
+            <ShiprocketView />
+          )}
           {/* CUSTOMERS */}
           {activeTab === "Customers" && (
             <CustomersView />
