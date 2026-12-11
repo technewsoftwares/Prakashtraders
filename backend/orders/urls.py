@@ -1,6 +1,6 @@
 
 from django.urls import path
-
+from .customer_shipping import customer_shipping_quote
 from .views import (
     create_order,
     verify_payment,
@@ -98,5 +98,10 @@ urlpatterns = [
         "delivery-webhook/",
         delivery_webhook,
         name="delivery-webhook"
+    ),
+    path(
+        "shipping/quote/",
+        customer_shipping_quote,
+        name="customer-shipping-quote"
     ),
 ]
