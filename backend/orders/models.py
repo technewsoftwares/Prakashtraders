@@ -50,7 +50,35 @@ class Order(models.Model):
     )
 
     pincode = models.CharField(max_length=10)
+    product_subtotal = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
 
+    shipping_charge = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0
+    )
+
+    selected_courier_id = models.CharField(
+        max_length=100,
+        blank=True,
+        default=""
+    )
+
+    selected_courier_name = models.CharField(
+        max_length=150,
+        blank=True,
+        default=""
+    )
+
+    package_details = models.JSONField(
+        default=dict,
+        blank=True
+    )
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(
         max_length=10,
