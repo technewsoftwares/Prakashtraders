@@ -327,6 +327,21 @@ if (!product) {
                 Add to Cart
               </button>
             </div>
+            {/* SHIPROCKET DELIVERY INFORMATION */}
+            <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-4 mb-5">
+              <h3 className="text-sm font-bold text-emerald-400">
+                Delivery Information
+              </h3>
+              <p className="text-zinc-400 text-xs sm:text-sm leading-relaxed mt-2">
+                Shipping charges, available couriers and estimated delivery
+                dates will be calculated using your delivery PIN code at checkout.
+              </p>
+              <p className="text-zinc-500 text-xs mt-2">
+                Automatic shipping quotations are currently available for one
+                product per order.
+              </p>
+            </div>
+
             {/* PRICE COMPARISON */}
 
             <PriceComparison productId={id} />
@@ -448,7 +463,7 @@ if (!product) {
               >
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               </svg>
-              <span>Secure Payment & Fast Delivery</span>
+              <span>Secure Payment & Delivery Tracking</span>
             </div>
           </div>
         </div>
@@ -458,5 +473,3 @@ if (!product) {
 };
 
 export default SingleItem;
-
-
