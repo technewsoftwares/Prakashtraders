@@ -477,7 +477,7 @@ const totalMRP = cartItems.reduce(
               {/* TOTAL PAYABLE */}
               <div className="mt-6 flex justify-between items-center">
                 <span className="text-zinc-400 text-sm">Total Payable</span>
-                <span className="text-2xl font-black text-white">
+                <span className="text-1xl font-black text-white">
         {activeCourier ? `₹${totalPayable.toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2})}` : "Pending shipping quote"}
                 </span>
               </div>
