@@ -646,48 +646,26 @@ def manage_shipment(request, order_id, action):
 @authentication_classes([])
 @permission_classes([AllowAny])
 def delivery_webhook(request):
+    expected_token = os.getenv("SHIPROCKET_WEBHOOK_TOKEN", "").strip()
+    supplied_token = request.headers.get("x-api-key", "").strip()
 
-    expected_token = os.getenv(
-        "SHIPROCKET_WEBHOOK_TOKEN", ""
-    )
+    if not expected_token:
+        logger.error("Webhook token not configured")
+        return Response({"error": "Webhook configuration missing"}, status=503)
 
-    supplied_token = request.headers.get(
-        "x-api-key", ""
-    )
+    if not supplied_token or not hmac.compare_digest(expected_token, supplied_token):
+        logger.warning("Webhook authentication failed")
+        return Response({"error": "Invalid webhook token"}, status=403)
 
-    if (
-        not expected_token
-        or not supplied_token
-        or not hmac.compare_digest(
-            expected_token, supplied_token
-        )
-    ):
-        return Response({
-            "error": "Invalid webhook token."
-        }, status=403)
+    logger.info("Webhook authentication successful")
+    if not hasattr(request.data, "get"):
+        return Response({"error": "Invalid payload"}, status=400)
 
-    awb_code = str(
-        request.data.get("awb") or ""
-    ).strip()
-
+    awb_code = str(request.data.get("awb") or request.data.get("awb_code") or "").strip()
     if not awb_code:
-        return Response({
-            "error": "AWB missing."
-        }, status=400)
+        return Response({"success": True, "message": "Webhook connected successfully"}, status=200)
 
-    # Receive notification without blindly overwriting
-    # shipment status with possibly delayed events.
-    # Authoritative tracking is retrieved using the API.
+    if ShiprocketShipment.objects.filter(awb_code=awb_code).exists():
+        logger.info("Tracking notification received for known shipment")
 
-    exists = ShiprocketShipment.objects.filter(
-        awb_code=awb_code
-    ).exists()
-
-    if exists:
-        logger.info(
-            "Tracking notification received for known shipment"
-        )
-
-    return Response({
-        "success": True
-    }, status=200)
+    return Response({"success": True, "message": "Webhook received successfully"}, status=200)
