@@ -5,10 +5,7 @@ import json
 import uuid
 import traceback
 from decimal import Decimal, InvalidOperation
-from .customer_shipping import (
-    calculate_shipping,
-    ShippingQuoteSerializer,
-)
+
 import requests
 from django.conf import settings
 from django.db import transaction as db_transaction
@@ -31,7 +28,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from .models import Order, OrderItem, OrderTracking, Transaction
+from .models import Order, OrderItem, OrderTracking, Transaction, ShiprocketShipment
+from .customer_shipping import calculate_shipping, ShippingQuoteSerializer
 
 
 def validate_order_items(request, items):
@@ -124,94 +122,34 @@ def create_order(request):
         data = request.data
 
         try:
-            quote_serializer = ShippingQuoteSerializer(
-                data={
-                    "pincode": data.get("pincode"),
-                    "items": data.get("items", []),
-                }
-            )
-
-            if not quote_serializer.is_valid():
-                return JsonResponse({
-                    "error": "Invalid shipping details."
-                }, status=400)
-
-            shipping_input = quote_serializer.validated_data
-
-            items, product_subtotal = validate_order_items(
-                request,
-                shipping_input["items"],
-            )
-
-            quote = calculate_shipping(
-                shipping_input["pincode"],
-                shipping_input["items"],
-            )
-
-            selected_courier = next(
-                (
-                    courier
-                    for courier in quote["available_couriers"]
-                    if str(courier["courier_id"])
-                    == str(data.get("courier_id", ""))
-                ),
-                None,
-            )
-
+            serializer = ShippingQuoteSerializer(data={
+                "pincode": data.get("pincode"),
+                "items": data.get("items", []),
+            })
+            if not serializer.is_valid():
+                return JsonResponse({"error": "Invalid shipping details."}, status=400)
+            shipping_input = serializer.validated_data
+            items, product_subtotal = validate_order_items(request, shipping_input["items"])
+            quote = calculate_shipping(shipping_input["pincode"], shipping_input["items"])
+            selected_courier = next((c for c in quote["available_couriers"]
+                if str(c["courier_id"]) == str(data.get("courier_id", ""))), None)
             if not selected_courier:
-                raise ValueError(
-                    "Please select an available courier."
-                )
-
+                raise ValueError("Please select an available courier.")
             if Decimal(quote["product_subtotal"]) != product_subtotal:
-                raise ValueError(
-                    "Product price changed. Refresh checkout."
-                )
-
-            shipping_charge = Decimal(
-                selected_courier["shipping_charge"]
-            )
-
-            verified_amount = (
-                product_subtotal + shipping_charge
-            )
-
-            submitted_amount = Decimal(
-                str(data.get("amount", 0))
-            )
-
-            if not submitted_amount.is_finite():
-                raise ValueError("Invalid payment amount.")
-
-            if submitted_amount != verified_amount:
-                return JsonResponse({
-                    "error": (
-                        "Product price or shipping charge changed. "
-                        "Please check delivery again."
-                    ),
-                    "verified_amount": str(verified_amount),
-                }, status=400)
-
+                raise ValueError("Product price changed. Refresh checkout.")
+            shipping_charge = Decimal(selected_courier["shipping_charge"])
+            verified_amount = product_subtotal + shipping_charge
+            submitted_amount = Decimal(str(data.get("amount", 0)))
+            if not submitted_amount.is_finite() or submitted_amount != verified_amount:
+                return JsonResponse({"error": "Price or shipping charge changed. Check delivery again.",
+                    "verified_amount": str(verified_amount)}, status=400)
             if verified_amount > Decimal("99999999.99"):
                 raise ValueError("Order amount exceeds limit.")
-
             amount = float(verified_amount)
-
-        except (
-            ValueError,
-            InvalidOperation,
-            TypeError,
-        ) as error:
-
-            return JsonResponse({
-                "error": str(error)
-            }, status=400)
-
+        except (ValueError, InvalidOperation, TypeError) as error:
+            return JsonResponse({"error": str(error)}, status=400)
         except RuntimeError:
-
-            return JsonResponse({
-                "error": "Unable to verify shipping charge."
-            }, status=503)
+            return JsonResponse({"error": "Unable to verify shipping charge."}, status=503)
 
         order_id = f"ORD_{uuid.uuid4().hex[:10]}"
 
@@ -222,7 +160,7 @@ def create_order(request):
             "customer_details": {
                 "customer_id": order_id,
                 "customer_name": data.get("name", "Customer"),
-                "customer_email": data.get("email", "customer@example.com"),
+                "customer_email": (data.get("email") or request.user.email or "customer@example.com"),
                 "customer_phone": data.get("mobile", "")
             },
             "order_meta": {
@@ -317,18 +255,16 @@ def create_order(request):
             district=data.get("district", ""),
             state=data.get("state", ""),
             pincode=data.get("pincode", ""),
-            total_amount=verified_amount,
-            status="PENDING"
             product_subtotal=product_subtotal,
             shipping_charge=shipping_charge,
-            selected_courier_id=str(
-                selected_courier["courier_id"]
-            ),
-            selected_courier_name=selected_courier[
-                "courier_name"
-            ],
+            selected_courier_id=str(selected_courier["courier_id"]),
+            selected_courier_name=selected_courier["courier_name"],
             package_details=quote["package"],
+            total_amount=verified_amount,
+            status="PENDING"
         )
+
+
         OrderTracking.objects.create(
             order=order,
             status="ORDER_PLACED",
@@ -614,6 +550,11 @@ def admin_orders(request):
             "state": order.state,
             "pincode": order.pincode, 
             "total_amount": float(order.total_amount),
+            "product_subtotal": float(order.product_subtotal if order.product_subtotal is not None else order.total_amount),
+            "shipping_charge": float(order.shipping_charge),
+            "selected_courier_id": order.selected_courier_id,
+            "selected_courier_name": order.selected_courier_name,
+            "package_details": order.package_details,
             "status": order.status,
             "created_at": order.created_at.isoformat(),
 
@@ -799,6 +740,15 @@ def delete_order(request, order_id):
             "error": str(e)
         }, status=500)
 
+def customer_shipment_data(order):
+    shipment = ShiprocketShipment.objects.filter(order=order).first()
+    return {
+        "shipping_status": shipment.shipping_status if shipment else "NOT_CREATED",
+        "courier_name": (shipment.courier_name if shipment else "") or order.selected_courier_name,
+        "awb_code": shipment.awb_code if shipment else None,
+    }
+
+
 class UserOrdersView(APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = [IsAuthenticated]
@@ -816,6 +766,9 @@ class UserOrdersView(APIView):
                 "order_id": order.order_id,
                 "status": order.status,
                 "total_amount": float(order.total_amount),
+                "product_subtotal": float(order.product_subtotal if order.product_subtotal is not None else order.total_amount),
+                "shipping_charge": float(order.shipping_charge),
+                "shipment": customer_shipment_data(order),
                 "created_at": order.created_at,
                 "items": [
                     {
@@ -845,6 +798,9 @@ def track_order(request, order_id):
         return Response({
             "order_id": order.order_id,
             "order_status": order.status,
+            "shipment": customer_shipment_data(order),
+            "shipping_charge": float(order.shipping_charge),
+            "total_amount": float(order.total_amount),
             "tracking": [
                 {
                     "status": update.status,
