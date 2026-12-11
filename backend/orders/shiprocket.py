@@ -329,6 +329,199 @@ def prepare_shiprocket_order(
 
     return payload
 
+
+# =====================================
+# SHIPROCKET API REQUEST HELPER
+# =====================================
+
+def shiprocket_request(method, endpoint, payload=None):
+
+    for attempt in range(2):
+
+        token = get_shiprocket_token(
+            force_refresh=(attempt == 1)
+        )
+
+        try:
+            response = requests.request(
+                method=method,
+                url=f"{SHIPROCKET_BASE_URL}/{endpoint.lstrip('/')}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=30
+            )
+
+        except requests.exceptions.RequestException:
+            raise RuntimeError(
+                "Shiprocket request failed. "
+                "Check the Shiprocket dashboard before retrying."
+            ) from None
+
+        if response.status_code == 401 and attempt == 0:
+            continue
+
+        break
+
+    if not response.ok:
+        logger.warning(
+            "Shiprocket endpoint %s returned HTTP %s",
+            endpoint,
+            response.status_code
+        )
+
+        raise RuntimeError(
+            f"Shiprocket returned HTTP {response.status_code}"
+        )
+
+    if response.status_code == 204:
+        return {"accepted": True}
+
+    try:
+        return response.json()
+    except ValueError:
+        raise RuntimeError(
+            "Invalid response from Shiprocket."
+        ) from None
+
+
+# =====================================
+# CREATE ORDER
+# =====================================
+
+def create_shiprocket_order(payload):
+
+    result = shiprocket_request(
+        "POST",
+        "orders/create/adhoc",
+        payload
+    )
+
+    if not result.get("order_id") or not result.get("shipment_id"):
+        raise RuntimeError(
+            "Shiprocket order creation could not be confirmed."
+        )
+
+    return result
+
+
+# =====================================
+# ASSIGN COURIER AND GENERATE AWB
+# =====================================
+
+def assign_shiprocket_awb(shipment_id, courier_id):
+
+    return shiprocket_request(
+        "POST",
+        "courier/assign/awb",
+        {
+            "shipment_id": int(shipment_id),
+            "courier_id": int(courier_id),
+        }
+    )
+
+
+# =====================================
+# GENERATE SHIPPING LABEL
+# =====================================
+
+def generate_shiprocket_label(shipment_id):
+
+    return shiprocket_request(
+        "POST",
+        "courier/generate/label",
+        {
+            "shipment_id": [int(shipment_id)]
+        }
+    )
+
+
+# =====================================
+# GENERATE INVOICE
+# =====================================
+
+def generate_shiprocket_invoice(order_id):
+
+    return shiprocket_request(
+        "POST",
+        "orders/print/invoice",
+        {
+            "ids": [int(order_id)]
+        }
+    )
+
+
+# =====================================
+# SCHEDULE PICKUP
+# =====================================
+
+def schedule_shiprocket_pickup(shipment_id):
+
+    return shiprocket_request(
+        "POST",
+        "courier/generate/pickup",
+        {
+            "shipment_id": [int(shipment_id)]
+        }
+    )
+
+
+# =====================================
+# GENERATE MANIFEST
+# =====================================
+
+def generate_shiprocket_manifest(shipment_id):
+
+    return shiprocket_request(
+        "POST",
+        "manifests/generate",
+        {
+            "shipment_id": [int(shipment_id)]
+        }
+    )
+
+
+# =====================================
+# TRACK SHIPMENT
+# =====================================
+
+def track_shiprocket_shipment(awb_code):
+
+    from urllib.parse import quote
+
+    return shiprocket_request(
+        "GET",
+        f"courier/track/awb/{quote(str(awb_code), safe='')}"
+    )
+
+
+# =====================================
+# CANCEL SHIPMENT
+# =====================================
+
+def cancel_shiprocket_shipment(awb_code):
+
+    return shiprocket_request(
+        "POST",
+        "orders/cancel/shipment/awbs",
+        {
+            "awbs": [str(awb_code)]
+        }
+    )
+
+
+def cancel_shiprocket_order(order_id):
+
+    return shiprocket_request(
+        "POST",
+        "orders/cancel",
+        {
+            "ids": [int(order_id)]
+        }
+    )
+
         "delivery_pincode": delivery_pincode,
         "available_couriers": available_couriers,
     }
