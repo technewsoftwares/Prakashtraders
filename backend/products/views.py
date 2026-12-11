@@ -13,13 +13,23 @@ from rest_framework.permissions import AllowAny
 from django.core.cache import cache
 from .models import Product
 from .serializers import ProductSerializer, ProductListSerializer
-
+from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework_simplejwt.authentication import JWTAuthentication
 
 class ProductViewSet(viewsets.ModelViewSet):
     queryset = Product.objects.all()
     serializer_class = ProductSerializer
     permission_classes = [AllowAny]
+    authentication_classes = [JWTAuthentication]
 
+    def get_permissions(self):
+
+        if self.request.method in [
+            "GET", "HEAD", "OPTIONS"
+        ]:
+            return [AllowAny()]
+
+        return [IsAdminUser()]
    
     def get_queryset(self):
         qs = Product.objects.filter(is_active=True)
