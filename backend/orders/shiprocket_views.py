@@ -3,7 +3,10 @@ import os
 import hmac
 import logging
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
+import requests
+from django.conf import settings
 from django.db import transaction as db_transaction
 
 from rest_framework import serializers
@@ -125,6 +128,62 @@ def payment_is_valid(order):
     )
 
 
+def validate_saved_package(order, data):
+    if not isinstance(order.package_details, dict):
+        raise ValueError("Missing checkout package.")
+    if not order.selected_courier_id or not order.selected_courier_name:
+        raise ValueError("Missing customer-selected courier.")
+    if (order.product_subtotal is None or order.product_subtotal <= 0
+            or order.shipping_charge < 0
+            or order.product_subtotal + order.shipping_charge != order.total_amount):
+        raise ValueError("Invalid saved order totals.")
+    if order.tracking_updates.filter(status__in=["CANCELLED", "SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"]).exists():
+        raise ValueError("Order is cancelled or already dispatched.")
+    for key in ("weight", "length", "breadth", "height"):
+        try:
+            saved = Decimal(str(order.package_details[key]))
+            supplied = Decimal(str(data[key]))
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise ValueError("Missing or invalid checkout package.")
+        if not saved.is_finite() or saved <= 0 or supplied != saved:
+            raise ValueError("Package must match the saved checkout measurements.")
+
+
+def verify_live_cashfree_payment(order):
+    if str(settings.CASHFREE_ENV).strip().upper() != "PRODUCTION":
+        raise ValueError("Production Cashfree configuration required.")
+    if not order.cashfree_order_id or not settings.CASHFREE_CLIENT_ID or not settings.CASHFREE_CLIENT_SECRET:
+        raise ValueError("Missing Cashfree payment reference or configuration.")
+    transaction = Transaction.objects.filter(order=order, status="PAID", amount=order.total_amount).first()
+    if not transaction or not transaction.transaction_id.strip():
+        raise ValueError("Missing valid payment transaction.")
+    try:
+        response = requests.get(
+            "https://api.cashfree.com/pg/orders/" + quote(order.cashfree_order_id, safe="") + "/payments",
+            headers={"x-client-id": settings.CASHFREE_CLIENT_ID,
+                     "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
+                     "x-api-version": "2023-08-01"}, timeout=15,
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise RuntimeError("Cashfree verification unavailable.")
+        payments = response.json()
+        if not isinstance(payments, list):
+            raise RuntimeError("Unexpected Cashfree response.")
+        for payment in payments:
+            if not isinstance(payment, dict):
+                continue
+            if (str(payment.get("cf_payment_id")) == transaction.transaction_id
+                    and payment.get("payment_status") == "SUCCESS"
+                    and payment.get("payment_currency") == "INR"
+                    and payment.get("order_id") == order.cashfree_order_id
+                    and Decimal(str(payment.get("payment_amount"))) == order.total_amount):
+                return
+    except (requests.RequestException, InvalidOperation, TypeError, ValueError):
+        raise RuntimeError("Cashfree verification unavailable.")
+    raise ValueError("Cashfree did not confirm the saved payment.")
+
+
 # =====================================
 # PREVIEW AND CREATE SHIPMENT
 # =====================================
@@ -155,7 +214,13 @@ def create_shipment(request, order_id):
             "error": "Order is unpaid, invalid or a test order."
         }, status=400)
 
+    if data["confirm"] and not live_enabled():
+        return Response({"error": "Live shipment creation is disabled."}, status=403)
+
     try:
+        validate_saved_package(order, data)
+        if ShiprocketShipment.objects.filter(order=order).exists():
+            return Response({"error": "Shipment record already exists."}, status=409)
         payload = prepare_shiprocket_order(
             order=order,
             weight=data["weight"],
@@ -178,6 +243,10 @@ def create_shipment(request, order_id):
                 "error": "No courier available for this package."
             }, status=400)
 
+        selected = next((c for c in serviceability["available_couriers"]
+                         if str(c["courier_id"]) == order.selected_courier_id), None)
+        if selected is None:
+            raise ValueError("Customer-selected courier is no longer available.")
         # Preview only: no external order is created.
         if not data["confirm"]:
             return Response({
@@ -192,15 +261,15 @@ def create_shipment(request, order_id):
                         "breadth", "height"
                     ]
                 },
-                "couriers": serviceability[
-                    "available_couriers"
-                ],
+                "couriers": [selected],
             })
 
         if not live_enabled():
             return Response({
                 "error": "Live shipment creation is disabled."
             }, status=403)
+
+        verify_live_cashfree_payment(order)
 
         # Reserve a unique local shipment record.
         with db_transaction.atomic():
@@ -214,6 +283,9 @@ def create_shipment(request, order_id):
                     "error": "Payment is no longer eligible."
                 }, status=400)
 
+            validate_saved_package(order, data)
+            payload = prepare_shiprocket_order(order=order, weight=data["weight"],
+                length=data["length"], breadth=data["breadth"], height=data["height"])
             shipment, created = (
                 ShiprocketShipment.objects.get_or_create(
                     order=order,
@@ -223,6 +295,8 @@ def create_shipment(request, order_id):
                         "breadth": data["breadth"],
                         "height": data["height"],
                         "shipping_status": "CREATING",
+                        "courier_id": order.selected_courier_id,
+                        "courier_name": order.selected_courier_name,
                     }
                 )
             )
@@ -431,6 +505,17 @@ def manage_shipment(request, order_id, action):
                     "error": "Order payment is not eligible."
                 }, status=400)
 
+            if action in ("assign-awb", "pickup"):
+                try:
+                    validate_saved_package(shipment.order, {
+                        key: getattr(shipment, key) for key in ("weight", "length", "breadth", "height")
+                    })
+                    verify_live_cashfree_payment(shipment.order)
+                except ValueError as error:
+                    return Response({"error": str(error)}, status=400)
+                except RuntimeError as error:
+                    return Response({"error": str(error)}, status=503)
+
             # ASSIGN AWB
             if action == "assign-awb":
 
@@ -442,6 +527,9 @@ def manage_shipment(request, order_id, action):
                 courier_id = str(
                     request.data.get("courier_id", "")
                 )
+
+                if courier_id != shipment.order.selected_courier_id:
+                    return Response({"error": "Use the customer-selected courier."}, status=400)
 
                 if not courier_id.isdigit():
                     return Response({
