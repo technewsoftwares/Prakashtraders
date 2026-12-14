@@ -104,6 +104,7 @@ def shipment_data(shipment):
         "height": shipment.height,
         "tracking_url": shipment.tracking_url,
         "label_url": shipment.label_url,
+        "invoice_url": shipment.invoice_url,
         "pickup_scheduled": shipment.pickup_scheduled,
     }
 
@@ -680,14 +681,7 @@ def manage_shipment(request, order_id, action):
             # GENERATE INVOICE
             elif action == "invoice":
 
-                result = generate_shiprocket_invoice(
-                    shipment.shiprocket_order_id
-                )
-
-                if not result.get("invoice_url"):
-                    raise RuntimeError(
-                        "Invoice generation was not confirmed."
-                    )
+                return Response({"error": "Billing configuration is unverified. Invoice generation is disabled."}, status=400)
 
             # SCHEDULE PICKUP
             elif action == "pickup":
