@@ -1790,6 +1790,9 @@ export default function AdminDashboard() {
     height: "",
     weight: "",
     shipping_dimensions_verified: false,
+    sku: "",
+    hsn_code: "",
+    gst_rate: "",
     // ------------------
 
     is_active: true,
@@ -2152,6 +2155,10 @@ const handleSaveProduct = async (e) => {
       "created_at",
     ];
 
+    for (const key of ["sku", "hsn_code", "gst_rate"]) {
+      form.append(key, formData[key] ?? "");
+    }
+
     normalFields.forEach((key) => {
       const value = formData[key];
 
@@ -2287,10 +2294,16 @@ const handleDeleteProduct = async (id) => {
   }
 };
 
-  const handleEditClick = (product) => {
-    setFormData({ ...emptyProduct(), ...product, shipping_dimensions_verified: product.shipping_dimensions_verified === true });
-    setIsEditing(true);
-    setShowModal(true);
+  const handleEditClick = async (product) => {
+    try {
+      const { data } = await axiosInstance.get(`/api/products/${product.id}/`);
+      if (!Object.prototype.hasOwnProperty.call(data, "gst_rate") || !Object.prototype.hasOwnProperty.call(data, "sku") || !Object.prototype.hasOwnProperty.call(data, "hsn_code")) throw new Error("Billing fields missing from API");
+      setFormData({ ...emptyProduct(), ...data, shipping_dimensions_verified: data.shipping_dimensions_verified === true });
+      setIsEditing(true);
+      setShowModal(true);
+    } catch (error) {
+      toast.error("Unable to load complete product details. Edit cancelled to protect billing data.");
+    }
   };
 
   const handleLogout = () => {
@@ -2622,6 +2635,16 @@ const handleDeleteProduct = async (id) => {
                 <label className="text-[10px] font-black uppercase text-slate-400">Warranty</label>
                 <input type="text" placeholder="e.g. 1 Year" className="w-full rounded-xl bg-slate-100 p-3 text-sm font-bold" value={formData.warranty ?? ""} onChange={(e) => setFormData({ ...formData, warranty: e.target.value })} />
               </div>
+              <section className="rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
+                <h4 className="font-black text-slate-800">Product GST &amp; Billing Details</h4>
+                <p className="text-xs text-slate-600">Enter accountant-verified values only. Blank GST means unknown; zero means explicitly 0%. Saving does not change checkout prices or authorize invoices.</p>
+                {[["sku", "SKU", 100], ["hsn_code", "HSN code", 8], ["gst_rate", "GST rate (%)", 6]].map(([key, label, max]) => (
+                  <div key={key}>
+                    <label htmlFor={`billing-${key}`} className="text-xs font-bold">{label}</label>
+                    <input id={`billing-${key}`} type={key === "gst_rate" ? "number" : "text"} min={key === "gst_rate" ? 0 : undefined} max={key === "gst_rate" ? 100 : undefined} step={key === "gst_rate" ? "0.01" : undefined} maxLength={max} value={formData[key] ?? ""} onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))} className="w-full rounded-xl bg-white border border-slate-200 p-3 text-sm" />
+                  </div>
+                ))}
+              </section>
               <section className="rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="font-black text-slate-800">Shipping Package Details</h4>
