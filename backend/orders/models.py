@@ -280,6 +280,8 @@ class ShiprocketShipment(models.Model):
         null=True
     )
 
+    invoice_url = models.URLField(max_length=1000, blank=True, null=True)
+
     label_url = models.URLField(
         max_length=1000,
         blank=True,
