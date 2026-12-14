@@ -5,8 +5,18 @@ from .models import Product
 
 class ProductSerializer(serializers.ModelSerializer):
 
+    sku = serializers.CharField(max_length=100, allow_blank=True, allow_null=True, required=False)
+
     def validate_sku(self, value):
-        return value.strip() or None if value else None
+        value = value.strip() if value else None
+        if not value:
+            return None
+        qs = Product.objects.filter(sku=value)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("SKU already exists.")
+        return value
 
     def validate_hsn_code(self, value):
         value = value.strip()
