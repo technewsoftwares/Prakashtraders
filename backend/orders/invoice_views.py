@@ -108,76 +108,54 @@ def stored_document(invoice):
 # ADMIN INVOICE ISSUANCE
 # ==========================================
 
+
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAdminUser])
 def invoice_issue(request, order_id):
 
-    order = visible_order(
-        request,
-        order_id
-    )
+    from .invoice import issue_invoice
+
+    order = visible_order(request, order_id)
 
     if order is None:
 
-        return private(
-            Response(
-                {
-                    "error": "Order not found"
-                },
-                status=404
-            )
-        )
+        return private(Response({
+            "error": "Order not found."
+        }, status=404))
 
     if request.data.get("confirm") is not True:
 
-        return private(
-            Response(
-                {
-                    "error": "Explicit confirmation required"
-                },
-                status=400
-            )
-        )
-
-    if order.status != "PAID":
-
-        return private(
-            Response(
-                {
-                    "error": "Order is not paid"
-                },
-                status=409
-            )
-        )
+        return private(Response({
+            "error": "Explicit confirmation required."
+        }, status=400))
 
     try:
 
-        require_verified_billing()
+        invoice = issue_invoice(order_id)
 
-    except ValueError:
+    except Order.DoesNotExist:
 
-        return private(
-            Response(
-                {
-                    "error": "Billing configuration is unverified"
-                },
-                status=409
-            )
-        )
+        return private(Response({
+            "error": "Order not found."
+        }, status=404))
 
-    # Invoice issuance remains disabled until
-    # the verified tax calculation workflow
-    # is fully implemented.
+    except ValueError as error:
 
-    return private(
-        Response(
-            {
-                "error": "Verified issuance workflow is not enabled"
-            },
-            status=409
-        )
-    )
+        return private(Response({
+            "error": str(error)
+        }, status=409))
+
+    return private(Response({
+
+        "success": True,
+
+        "invoice_number": invoice.number,
+
+        "order_id": order_id,
+
+    }, status=200))
+
 
 
 # ==========================================
