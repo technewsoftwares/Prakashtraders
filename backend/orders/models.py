@@ -100,6 +100,7 @@ class OrderItem(models.Model):
         related_name="items",
         on_delete=models.CASCADE
     )
+    billing_snapshot = models.JSONField(null=True, blank=True, editable=False)
     product_name = models.CharField(max_length=100)
 
     product_image = models.URLField(
@@ -303,3 +304,15 @@ class ShiprocketShipment(models.Model):
     def __str__(self):
         return f"{self.order.order_id} - {self.shipping_status}"
 
+
+
+class InvoiceSequence(models.Model):
+    financial_year = models.CharField(max_length=7, unique=True)
+    last_number = models.PositiveIntegerField(default=0)
+
+
+class SalesInvoice(models.Model):
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="sales_invoice")
+    number = models.CharField(max_length=16, unique=True)
+    issued_at = models.DateTimeField(auto_now_add=True)
+    snapshot = models.JSONField(editable=False)
