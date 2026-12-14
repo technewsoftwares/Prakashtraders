@@ -1,6 +1,8 @@
 
 from django.urls import path
+
 from .customer_shipping import customer_shipping_quote
+
 from .views import (
     create_order,
     verify_payment,
@@ -23,14 +25,27 @@ from .shiprocket_views import (
     delivery_webhook,
 )
 
+from .invoice_views import (
+    invoice_issue,
+    invoice_download,
+)
+
+
 urlpatterns = [
-    path("admin/shiprocket/fulfillment/<str:order_id>/", fulfillment_review),
 
-    # Existing order APIs
+    # ======================================
+    # ORDER APIs
+    # ======================================
 
-    path("create-order/", create_order),
+    path(
+        "create-order/",
+        create_order
+    ),
 
-    path("verify-payment/", verify_payment),
+    path(
+        "verify-payment/",
+        verify_payment
+    ),
 
     path(
         "webhook/",
@@ -38,7 +53,10 @@ urlpatterns = [
         name="payment-webhook"
     ),
 
-    path("admin-orders/", admin_orders),
+    path(
+        "admin-orders/",
+        admin_orders
+    ),
 
     path(
         "admin-orders/delete/<str:order_id>/",
@@ -62,7 +80,23 @@ urlpatterns = [
         name="admin-update-order-tracking"
     ),
 
-    # Existing Shiprocket APIs
+    # ======================================
+    # INVOICE APIs
+    # ======================================
+
+    path(
+        "admin/invoices/<str:order_id>/issue/",
+        invoice_issue
+    ),
+
+    path(
+        "invoices/<str:order_id>/download/",
+        invoice_download
+    ),
+
+    # ======================================
+    # SHIPROCKET CONNECTION APIs
+    # ======================================
 
     path(
         "admin/shiprocket/test/",
@@ -74,7 +108,18 @@ urlpatterns = [
         shiprocket_serviceability
     ),
 
-    # New shipment APIs
+    # ======================================
+    # FULFILLMENT APPROVAL
+    # ======================================
+
+    path(
+        "admin/shiprocket/fulfillment/<str:order_id>/",
+        fulfillment_review
+    ),
+
+    # ======================================
+    # SHIPMENT MANAGEMENT APIs
+    # ======================================
 
     path(
         "admin/shiprocket/shipments/",
@@ -96,14 +141,24 @@ urlpatterns = [
         manage_shipment
     ),
 
+    # ======================================
+    # DELIVERY WEBHOOK
+    # ======================================
+
     path(
         "delivery-webhook/",
         delivery_webhook,
         name="delivery-webhook"
     ),
+
+    # ======================================
+    # CUSTOMER SHIPPING QUOTE
+    # ======================================
+
     path(
         "shipping/quote/",
         customer_shipping_quote,
         name="customer-shipping-quote"
     ),
+
 ]
