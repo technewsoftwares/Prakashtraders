@@ -16,6 +16,7 @@ from .views import (
 
 from .shiprocket_views import (
     create_shipment,
+    fulfillment_review,
     list_shipments,
     shipment_details,
     manage_shipment,
@@ -23,6 +24,7 @@ from .shiprocket_views import (
 )
 
 urlpatterns = [
+    path("admin/shiprocket/fulfillment/<str:order_id>/", fulfillment_review),
 
     # Existing order APIs
 
