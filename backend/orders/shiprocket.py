@@ -197,6 +197,9 @@ def prepare_shiprocket_order(
     height
 ):
 
+    from .billing import require_verified_billing
+    require_verified_billing()
+
     pickup_location = os.getenv(
         "SHIPROCKET_PICKUP_LOCATION", ""
     ).strip()
