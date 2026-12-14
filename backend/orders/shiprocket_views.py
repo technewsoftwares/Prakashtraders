@@ -115,10 +115,13 @@ def live_enabled():
     ).lower() == "true"
 
 
-def payment_is_valid(order):
+def payment_is_valid(order, require_approval=True):
 
     return (
         order.status == "PAID"
+        and not order.is_test_order
+        and (order.fulfillment_approved or not require_approval)
+        and not order.tracking_updates.filter(status="CANCELLED").exists()
         and order.total_amount > Decimal("1.00")
         and order.product_subtotal is not None
         and order.product_subtotal > Decimal("1.00")
@@ -156,6 +159,26 @@ def validate_saved_package(order, data):
             raise ValueError("Package must match the saved checkout measurements.")
 
 
+def verify_no_refunds(order):
+    """Conservative policy: any refund record requires manual reconciliation."""
+    try:
+        response = requests.get(
+            "https://api.cashfree.com/pg/orders/" + quote(order.cashfree_order_id, safe="") + "/refunds",
+            headers={"x-client-id": settings.CASHFREE_CLIENT_ID,
+                     "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
+                     "x-api-version": "2023-08-01"}, timeout=15, allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise RuntimeError("Cashfree refund verification unavailable.")
+        refunds = response.json()
+        if not isinstance(refunds, list):
+            raise RuntimeError("Unexpected Cashfree refund response.")
+    except (requests.RequestException, ValueError, TypeError):
+        raise RuntimeError("Cashfree refund verification unavailable.")
+    if refunds:
+        raise RuntimeError("Refund record exists; manual reconciliation required.")
+
+
 def verify_live_cashfree_payment(order):
     if str(settings.CASHFREE_ENV).strip().upper() != "PRODUCTION":
         raise ValueError("Production Cashfree configuration required.")
@@ -185,6 +208,7 @@ def verify_live_cashfree_payment(order):
                     and payment.get("payment_currency") == "INR"
                     and payment.get("order_id") == order.cashfree_order_id
                     and Decimal(str(payment.get("payment_amount"))) == order.total_amount):
+                verify_no_refunds(order)
                 return
     except (requests.RequestException, InvalidOperation, TypeError, ValueError):
         raise RuntimeError("Cashfree verification unavailable.")
@@ -194,6 +218,43 @@ def verify_live_cashfree_payment(order):
 # =====================================
 # PREVIEW AND CREATE SHIPMENT
 # =====================================
+
+@api_view(["POST"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsAdminUser])
+def fulfillment_review(request, order_id):
+    action = request.data.get("action")
+    if action not in ("approve", "revoke", "mark_test"):
+        return Response({"error": "Invalid fulfillment action."}, status=400)
+    if request.data.get("confirm") is not True:
+        return Response({"error": "Explicit confirmation required."}, status=400)
+    try:
+        with db_transaction.atomic():
+            order = Order.objects.select_for_update().get(order_id=order_id)
+            if ShiprocketShipment.objects.filter(order=order).exists():
+                return Response({"error": "Shipment exists; reconcile it before changing approval."}, status=409)
+            if action == "approve":
+                if not payment_is_valid(order, require_approval=False):
+                    return Response({"error": "Order is unpaid, invalid or a test order."}, status=400)
+                validate_saved_package(order, order.package_details)
+                prepare_shiprocket_order(order=order, **{k: Decimal(str(order.package_details[k])) for k in ("weight", "length", "breadth", "height")})
+                verify_live_cashfree_payment(order)
+                order.fulfillment_approved = True
+            else:
+                order.fulfillment_approved = False
+                if action == "mark_test":
+                    order.is_test_order = True
+            order.save(update_fields=["is_test_order", "fulfillment_approved"])
+            logger.info("Fulfillment action=%s order=%s staff=%s", action, order_id, request.user.pk)
+            return Response({"success": True, "is_test_order": order.is_test_order,
+                             "fulfillment_approved": order.fulfillment_approved})
+    except Order.DoesNotExist:
+        return Response({"error": "Order not found."}, status=404)
+    except ValueError as error:
+        return Response({"error": str(error)}, status=400)
+    except RuntimeError as error:
+        return Response({"error": str(error)}, status=503)
+
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
@@ -256,6 +317,7 @@ def create_shipment(request, order_id):
             raise ValueError("Customer-selected courier is no longer available.")
         # Preview only: no external order is created.
         if not data["confirm"]:
+            verify_live_cashfree_payment(order)
             return Response({
                 "success": True,
                 "preview": True,
@@ -276,8 +338,6 @@ def create_shipment(request, order_id):
                 "error": "Live shipment creation is disabled."
             }, status=403)
 
-        verify_live_cashfree_payment(order)
-
         # Reserve a unique local shipment record.
         with db_transaction.atomic():
 
@@ -291,6 +351,7 @@ def create_shipment(request, order_id):
                 }, status=400)
 
             validate_saved_package(order, data)
+            verify_live_cashfree_payment(order)
             payload = prepare_shiprocket_order(order=order, weight=data["weight"],
                 length=data["length"], breadth=data["breadth"], height=data["height"])
             shipment, created = (
