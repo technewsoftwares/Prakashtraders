@@ -1,6 +1,6 @@
 
 from django.urls import path
-from .customer_shipping import customer_shipping_quote
+from .customer_shipping import customer_shipping as customer_shipping_quote
 from .views import (
     create_order,
     verify_payment,
