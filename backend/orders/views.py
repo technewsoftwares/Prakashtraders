@@ -583,6 +583,9 @@ def admin_orders(request):
             "selected_courier_name": order.selected_courier_name,
             "package_details": order.package_details,
             "status": order.status,
+            "is_test_order": order.is_test_order,
+            "fulfillment_approved": order.fulfillment_approved,
+            "is_cancelled": order.tracking_updates.filter(status="CANCELLED").exists(),
             "created_at": order.created_at.isoformat(),
 
             "items": [
@@ -860,6 +863,7 @@ def track_order(request, order_id):
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
+@db_transaction.atomic
 def update_order_tracking(request, order_id):
     try:
         # Admin only
@@ -871,7 +875,7 @@ def update_order_tracking(request, order_id):
 
         # Find the order
         try:
-            order = Order.objects.get(order_id=order_id)
+            order = Order.objects.select_for_update().get(order_id=order_id)
         except Order.DoesNotExist:
             return Response(
                 {"detail": "Order not found."},
@@ -903,6 +907,12 @@ def update_order_tracking(request, order_id):
                 },
                 status=400
             )
+
+        if status_value == "CANCELLED" and (
+            ShiprocketShipment.objects.filter(order=order).exists()
+            or order.tracking_updates.filter(status__in=["SHIPPED", "OUT_FOR_DELIVERY", "DELIVERED"]).exists()
+        ):
+            return Response({"detail": "Reconcile shipment before cancellation."}, status=409)
 
         # Prevent duplicate tracking status for the same order
         if order.tracking_updates.filter(status=status_value).exists():
@@ -961,8 +971,8 @@ def update_order_tracking(request, order_id):
 
         # Update main order status when appropriate
         if status_value == "CANCELLED":
-            order.status = "FAILED"
-            order.save(update_fields=["status"])
+            order.fulfillment_approved = False
+            order.save(update_fields=["fulfillment_approved"])
 
         return Response(
             {
