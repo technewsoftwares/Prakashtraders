@@ -79,6 +79,8 @@ class Order(models.Model):
         default=dict,
         blank=True
     )
+    is_test_order = models.BooleanField(default=False)
+    fulfillment_approved = models.BooleanField(default=False)
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     status = models.CharField(
         max_length=10,
