@@ -6,6 +6,10 @@ class Product(models.Model):
 
     name = models.CharField(max_length=255)
 
+    sku = models.CharField(max_length=100, unique=True, null=True, blank=True)
+    hsn_code = models.CharField(max_length=8, blank=True, default="")
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+
     description = models.TextField(blank=True)
 
     category = models.CharField(
