@@ -110,6 +110,14 @@ def validate_order_items(request, items):
             "price": product.price,
             "qty": quantity,
             "image": image_url,
+            "billing_snapshot": {
+                "version": 1, "verified": False,
+                "product_id": product.pk, "sku": product.sku,
+                "hsn_code": product.hsn_code,
+                "gst_rate": str(product.gst_rate) if product.gst_rate is not None else None,
+                "pricing": None, "supply": None,
+                "unit_price": str(product.price), "quantity": quantity,
+            },
         })
 
     return verified_items, total_amount
@@ -301,6 +309,7 @@ def create_order(request):
         for item in items:
             OrderItem.objects.create(
                 order=order,
+                billing_snapshot=item["billing_snapshot"],
                 product_name=item.get("name", ""),
                 product_image=item.get("image") or item.get("image_1"),
                 price=item.get("price", 0),
