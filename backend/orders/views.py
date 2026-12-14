@@ -129,6 +129,32 @@ def validate_order_items(request, items):
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsAuthenticated])
 def create_order(request):
+
+    from .billing_config import billing_status
+    from .shiprocket_views import live_enabled
+
+    if not billing_status()["ready"] or not live_enabled():
+
+        return JsonResponse({
+            "error": (
+                "Online ordering is temporarily unavailable. "
+                "Please contact Prakash Traders."
+            ),
+            "code": "CHECKOUT_DISABLED"
+        }, status=503)
+
+    # Keep checkout closed until the complete
+    # verified billing and fulfillment workflow
+    # has been approved.
+
+    return JsonResponse({
+        "error": (
+            "Online ordering is awaiting final "
+            "billing and fulfillment verification."
+        ),
+        "code": "CHECKOUT_DISABLED"
+    }, status=503)
+
     try:
         if not isinstance(request.data, dict):
             return JsonResponse({"error": "Invalid checkout data."}, status=400)
