@@ -8,6 +8,9 @@ from decimal import Decimal, InvalidOperation
 
 import requests
 from django.conf import settings
+from django.core.validators import validate_email
+from django.core.exceptions import ValidationError
+import re
 from django.db import transaction as db_transaction
 from django.http import JsonResponse
 from django.utils.html import escape
@@ -119,7 +122,29 @@ def validate_order_items(request, items):
 @permission_classes([IsAuthenticated])
 def create_order(request):
     try:
-        data = request.data
+        if not isinstance(request.data, dict):
+            return JsonResponse({"error": "Invalid checkout data."}, status=400)
+        data = request.data.copy()
+        for field, minimum, maximum in (
+            ("name", 3, 100), ("address", 10, 1000),
+            ("city", 2, 100), ("district", 2, 100), ("state", 2, 100),
+        ):
+            value = data.get(field)
+            if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+                return JsonResponse({"error": f"Invalid {field}."}, status=400)
+            data[field] = value.strip()
+        mobile = data.get("mobile", "")
+        if not isinstance(mobile, str) or not re.fullmatch(r"[6-9][0-9]{9}", mobile.strip()):
+            return JsonResponse({"error": "Enter a valid 10-digit Indian mobile number."}, status=400)
+        data["mobile"] = mobile.strip()
+        email = data.get("email") or request.user.email
+        try:
+            if not isinstance(email, str) or len(email.strip()) > 254:
+                raise ValidationError("Invalid email")
+            validate_email(email.strip())
+        except ValidationError:
+            return JsonResponse({"error": "Enter a valid email address."}, status=400)
+        data["email"] = email.strip()
 
         try:
             serializer = ShippingQuoteSerializer(data={
@@ -130,6 +155,8 @@ def create_order(request):
                 return JsonResponse({"error": "Invalid shipping details."}, status=400)
             shipping_input = serializer.validated_data
             items, product_subtotal = validate_order_items(request, shipping_input["items"])
+            if product_subtotal <= Decimal("1.00"):
+                raise ValueError("Test-priced products cannot be purchased.")
             quote = calculate_shipping(shipping_input["pincode"], shipping_input["items"])
             selected_courier = next((c for c in quote["available_couriers"]
                 if str(c["courier_id"]) == str(data.get("courier_id", ""))), None)
@@ -182,7 +209,7 @@ def create_order(request):
         
         for item in items:
             items_html += f"""
-            • {item.get('name')}<br>
+            • {escape(str(item.get('name', '')))}<br>
             Qty : {item.get('qty', 1)}<br>
             Price : ₹{item.get('price')}<br><br>
             """
@@ -190,17 +217,17 @@ def create_order(request):
         admin_message = f"""
         <h2>🛒 New Order Received</h2>
         
-        <b>Name:</b> {data.get("name")}<br>
-        <b>Mobile:</b> {data.get("mobile")}<br>
-        <b>Email:</b> {data.get("email")}<br><br>
+        <b>Name:</b> {escape(str(data.get("name", "")))}<br>
+        <b>Mobile:</b> {escape(str(data.get("mobile", "")))}<br>
+        <b>Email:</b> {escape(str(data.get("email", "")))}<br><br>
         
         <b>Address</b><br>
         
-        {data.get("address")}<br>
-        {data.get("city")}<br>
-        {data.get("district")}<br>
-        {data.get("state")}<br>
-        {data.get("pincode")}<br><br>
+        {escape(str(data.get("address", "")))}<br>
+        {escape(str(data.get("city", "")))}<br>
+        {escape(str(data.get("district", "")))}<br>
+        {escape(str(data.get("state", "")))}<br>
+        {escape(str(data.get("pincode", "")))}<br><br>
         
         <h3>Products</h3>
         
