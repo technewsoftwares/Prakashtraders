@@ -683,8 +683,19 @@ def manage_shipment(request, order_id, action):
 
                 return Response({"error": "Billing configuration is unverified. Invoice generation is disabled."}, status=400)
 
+            
             # SCHEDULE PICKUP
             elif action == "pickup":
+
+                if shipment.order.is_test_order:
+                    return Response({
+                        "error": "Test orders are protected."
+                    }, status=400)
+
+                if not shipment.order.fulfillment_approved:
+                    return Response({
+                        "error": "Fulfillment approval required."
+                    }, status=400)
 
                 if not shipment.awb_code:
                     return Response({
@@ -696,17 +707,54 @@ def manage_shipment(request, order_id, action):
                         "error": "Pickup already scheduled."
                     }, status=409)
 
+                if shipment.shipping_status != "AWB_ASSIGNED":
+                    return Response({
+                        "error": (
+                            "Shipment must be in AWB_ASSIGNED "
+                            "status before scheduling pickup."
+                        )
+                    }, status=409)
+
+                latest_tracking = (
+                    shipment.order.tracking_updates
+                    .order_by("-created_at", "-pk")
+                    .first()
+                )
+
+                if (
+                    latest_tracking
+                    and latest_tracking.status in (
+                        "SHIPPED",
+                        "OUT_FOR_DELIVERY",
+                        "DELIVERED",
+                        "CANCELLED",
+                    )
+                ):
+                    return Response({
+                        "error": (
+                            "Order tracking status does not "
+                            "permit pickup scheduling."
+                        )
+                    }, status=409)
+
                 result = schedule_shiprocket_pickup(
                     shipment.shipment_id
                 )
 
-                if str(result.get("pickup_status")) != "1":
+                if (
+                    not isinstance(result, dict)
+                    or str(result.get("pickup_status")) != "1"
+                ):
                     raise RuntimeError(
                         "Pickup scheduling was not confirmed."
                     )
 
                 shipment.pickup_scheduled = True
-                shipment.shipping_status = "PICKUP_SCHEDULED"
+
+                shipment.shipping_status = (
+                    "PICKUP_SCHEDULED"
+                )
+
 
             # GENERATE MANIFEST
             elif action == "manifest":
@@ -846,6 +894,32 @@ def delivery_webhook(request):
             return Response({"success": True, "updated": False})
         shipment = matches[0]
         order = Order.objects.select_for_update().get(pk=shipment.order_id)
+        
+        # Never update protected test orders.
+        if order.is_test_order:
+            logger.warning(
+                "Tracking update ignored for protected test order"
+            )
+
+            return Response({
+                "success": True,
+                "updated": False
+            })
+
+        # Uncertain shipment operations require manual review.
+        if shipment.shipping_status in (
+            "REVIEW_REQUIRED",
+            "CREATING",
+        ):
+            logger.warning(
+                "Tracking update requires shipment reconciliation"
+            )
+
+            return Response({
+                "success": True,
+                "updated": False
+            })
+
         latest = order.tracking_updates.order_by("-created_at", "-pk").first()
         previous = shipment.shipping_status
         latest_status = latest.status if latest else ""
