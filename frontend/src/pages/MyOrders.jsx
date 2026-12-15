@@ -14,6 +14,9 @@ import {
 
 import axiosInstance from "../axiosInstance";
 
+// CUSTOMER INVOICE COMPONENT
+import InvoiceActions from "../Components/InvoiceActions";
+
 const MyOrders = () => {
 
   const navigate = useNavigate();
@@ -52,6 +55,7 @@ const MyOrders = () => {
       setLoading(false);
 
     }
+
   };
 
   useEffect(() => {
@@ -108,6 +112,7 @@ const MyOrders = () => {
         return "bg-slate-100 text-slate-700";
 
     }
+
   };
 
   // CUSTOMER FRIENDLY SHIPPING STATUS
@@ -183,6 +188,7 @@ const MyOrders = () => {
       </div>
 
     );
+
   }
 
   // ERROR SCREEN
@@ -211,6 +217,7 @@ const MyOrders = () => {
       </div>
 
     );
+
   }
 
   // EMPTY ORDERS
@@ -246,6 +253,7 @@ const MyOrders = () => {
       </div>
 
     );
+
   }
 
   // MAIN PAGE
@@ -302,49 +310,74 @@ const MyOrders = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
 
+                  {/* ORDER ID */}
+
                   <div>
 
                     <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+
                       <Package size={15} />
+
                       Order ID
+
                     </p>
 
                     <p className="font-bold text-slate-800 break-all">
+
                       {order.order_id}
+
                     </p>
 
                   </div>
 
+                  {/* ORDER DATE */}
+
                   <div>
 
                     <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+
                       <Calendar size={15} />
+
                       Order Date
+
                     </p>
 
                     <p className="font-semibold text-slate-800">
+
                       {formatDate(order.created_at)}
+
                     </p>
 
                   </div>
+
+                  {/* ORDER TOTAL */}
 
                   <div>
 
                     <p className="text-xs text-slate-500 mb-1 flex items-center gap-2">
+
                       <IndianRupee size={15} />
+
                       Order Total
+
                     </p>
 
                     <p className="font-bold text-indigo-700">
+
                       ₹{formatPrice(order.total_amount)}
+
                     </p>
 
                   </div>
+
+                  {/* PAYMENT STATUS */}
 
                   <div>
 
                     <p className="text-xs text-slate-500 mb-2">
+
                       Payment Status
+
                     </p>
 
                     <span
@@ -352,7 +385,9 @@ const MyOrders = () => {
                         order.status
                       )}`}
                     >
+
                       {order.status}
+
                     </span>
 
                   </div>
@@ -372,6 +407,8 @@ const MyOrders = () => {
                       key={`${order.order_id}-${index}`}
                       className="flex flex-col sm:flex-row items-center gap-5 border-b border-slate-100 pb-5 last:border-b-0 last:pb-0"
                     >
+
+                      {/* PRODUCT IMAGE */}
 
                       <div className="w-28 h-28 bg-white border border-slate-200 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
 
@@ -395,6 +432,8 @@ const MyOrders = () => {
 
                       </div>
 
+                      {/* PRODUCT DETAILS */}
+
                       <div className="flex-1 w-full">
 
                         <h3 className="font-bold text-lg text-slate-800">
@@ -417,10 +456,14 @@ const MyOrders = () => {
 
                       </div>
 
+                      {/* ITEM TOTAL */}
+
                       <div className="text-right">
 
                         <p className="text-xs text-slate-500">
+
                           Item Total
+
                         </p>
 
                         <p className="font-bold text-slate-800">
@@ -463,7 +506,9 @@ const MyOrders = () => {
                   <div className="bg-white rounded-xl p-4">
 
                     <p className="text-xs text-slate-500 mb-2">
+
                       Courier Partner
+
                     </p>
 
                     <p className="font-bold text-slate-800">
@@ -480,7 +525,9 @@ const MyOrders = () => {
                   <div className="bg-white rounded-xl p-4">
 
                     <p className="text-xs text-slate-500 mb-2">
+
                       AWB Number
+
                     </p>
 
                     <p className="font-bold text-slate-800 break-all">
@@ -497,7 +544,9 @@ const MyOrders = () => {
                   <div className="bg-white rounded-xl p-4">
 
                     <p className="text-xs text-slate-500 mb-2">
+
                       Shipping Charge
+
                     </p>
 
                     <p className="font-bold text-green-700">
@@ -515,7 +564,9 @@ const MyOrders = () => {
                   <div className="bg-white rounded-xl p-4">
 
                     <p className="text-xs text-slate-500 mb-2">
+
                       Delivery Status
+
                     </p>
 
                     <p className="font-bold text-indigo-700">
@@ -532,10 +583,14 @@ const MyOrders = () => {
 
                 <div className="mt-5 border-t border-indigo-200 pt-5 space-y-3">
 
+                  {/* PRODUCT SUBTOTAL */}
+
                   <div className="flex justify-between text-sm">
 
                     <span className="text-slate-600">
+
                       Product Subtotal
+
                     </span>
 
                     <span className="font-semibold text-slate-800">
@@ -552,10 +607,14 @@ const MyOrders = () => {
 
                   </div>
 
+                  {/* SHIPPING CHARGE */}
+
                   <div className="flex justify-between text-sm">
 
                     <span className="text-slate-600">
+
                       Shipping Charge
+
                     </span>
 
                     <span className="font-semibold text-slate-800">
@@ -567,6 +626,8 @@ const MyOrders = () => {
                     </span>
 
                   </div>
+
+                  {/* GRAND TOTAL */}
 
                   <div className="border-t border-indigo-200 pt-3 flex justify-between items-center">
 
@@ -596,6 +657,17 @@ const MyOrders = () => {
 
               <div className="border-t border-slate-200 p-5 sm:p-6 flex flex-wrap items-center justify-end gap-3">
 
+                {/* CUSTOMER INVOICE DOWNLOAD */}
+
+                <InvoiceActions
+                  orderId={order.order_id}
+                  isAdmin={false}
+                  isTestOrder={order.is_test_order === true}
+                  isPaid={order.status === "PAID"}
+                />
+
+                {/* CONTINUE SHOPPING BUTTON */}
+
                 <button
                   onClick={() =>
                     navigate("/products/all-products")
@@ -606,6 +678,8 @@ const MyOrders = () => {
                   Continue Shopping
 
                 </button>
+
+                {/* TRACK ORDER BUTTON */}
 
                 <button
                   onClick={() =>
