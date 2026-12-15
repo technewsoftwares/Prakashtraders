@@ -3,21 +3,30 @@ import React, { useState } from "react";
 import { Download, FileText } from "lucide-react";
 import axiosInstance from "../axiosInstance";
 
-export default function InvoiceActions({
+const InvoiceActions = ({
   orderId,
   isAdmin = false,
-  isTestOrder = false,
+  isTestOrder = true,
   isPaid = false,
-}) {
+}) => {
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [messageType, setMessageType] = useState("");
 
-  if (isTestOrder || !isPaid || !orderId) {
+  // INVOICE SAFETY PROTECTION
+
+  if (
+    isTestOrder !== false ||
+    isPaid !== true ||
+    !orderId
+  ) {
     return null;
   }
 
   const id = encodeURIComponent(orderId);
+
+  // ERROR HANDLER
 
   const handleError = async (error) => {
 
@@ -26,23 +35,24 @@ export default function InvoiceActions({
     if (data instanceof Blob) {
 
       try {
-
         data = JSON.parse(await data.text());
-
       } catch {
-
         data = null;
-
       }
 
     }
 
+    setMessageType("error");
+
     setMessage(
       data?.error ||
+      data?.detail ||
       "Invoice is currently unavailable."
     );
 
   };
+
+  // DOWNLOAD INVOICE
 
   const downloadInvoice = async () => {
 
@@ -50,6 +60,7 @@ export default function InvoiceActions({
 
     setBusy(true);
     setMessage("");
+    setMessageType("");
 
     try {
 
@@ -64,9 +75,7 @@ export default function InvoiceActions({
         response.headers["content-type"] || "";
 
       if (!contentType.includes("application/pdf")) {
-
         throw new Error("Invalid invoice document.");
-
       }
 
       const blob = new Blob(
@@ -81,7 +90,6 @@ export default function InvoiceActions({
       const link = document.createElement("a");
 
       link.href = url;
-
       link.download = `Invoice-${orderId}.pdf`;
 
       document.body.appendChild(link);
@@ -90,12 +98,12 @@ export default function InvoiceActions({
 
       link.remove();
 
-      setTimeout(
-        () => URL.revokeObjectURL(url),
-        1000
-      );
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
 
-      setMessage("Invoice downloaded.");
+      setMessageType("success");
+      setMessage("Invoice downloaded successfully.");
 
     } catch (error) {
 
@@ -108,6 +116,8 @@ export default function InvoiceActions({
     }
 
   };
+
+  // ADMIN INVOICE ISSUANCE
 
   const issueInvoice = async () => {
 
@@ -121,21 +131,21 @@ export default function InvoiceActions({
 
     setBusy(true);
     setMessage("");
+    setMessageType("");
 
     try {
 
       const response = await axiosInstance.post(
-
         `/api/admin/invoices/${id}/issue/`,
-
         {
           confirm: true,
         }
-
       );
 
+      setMessageType("success");
+
       setMessage(
-        `Invoice: ${response.data.invoice_number}`
+        `Invoice issued: ${response.data.invoice_number}`
       );
 
     } catch (error) {
@@ -150,66 +160,101 @@ export default function InvoiceActions({
 
   };
 
+  // INVOICE BUTTONS
+
   return (
 
-    <div className="space-y-2">
+    <div className="flex flex-col gap-2">
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+
+        {/* ADMIN ISSUE INVOICE */}
 
         {isAdmin && (
 
           <button
-
             type="button"
-
             disabled={busy}
-
             onClick={issueInvoice}
-
-            className="flex items-center gap-2 rounded-lg
-                       bg-blue-600 px-3 py-2 text-sm
-                       text-white disabled:opacity-50"
-
+            className="
+              inline-flex items-center justify-center gap-2
+              bg-indigo-600 hover:bg-indigo-700
+              !text-white
+              px-5 py-3
+              rounded-xl
+              text-sm font-semibold
+              transition-all
+              disabled:opacity-50
+              disabled:cursor-not-allowed
+            "
+            style={{
+              color: "#ffffff",
+            }}
           >
 
-            <FileText size={16} />
+            <FileText size={18} />
 
-            Issue Invoice
+            <span>
+              {busy ? "Please wait..." : "Issue Invoice"}
+            </span>
 
           </button>
 
         )}
 
+        {/* DOWNLOAD INVOICE */}
+
         <button
-
           type="button"
-
           disabled={busy}
-
           onClick={downloadInvoice}
-
-          className="flex items-center gap-2 rounded-lg
-                     border border-slate-300 px-3 py-2
-                     text-sm disabled:opacity-50"
-
+          className="
+            inline-flex items-center justify-center gap-2
+            !bg-white
+            !text-slate-700
+            border border-slate-300
+            px-5 py-3
+            rounded-xl
+            text-sm font-semibold
+            hover:!bg-slate-100
+            transition-all
+            disabled:opacity-50
+            disabled:cursor-not-allowed
+          "
+          style={{
+            color: "#334155",
+            backgroundColor: "#ffffff",
+          }}
         >
 
-          <Download size={16} />
+          <Download
+            size={18}
+            style={{ color: "#334155" }}
+          />
 
-          {busy ? "Please wait..." : "Download Invoice"}
+          <span style={{ color: "#334155" }}>
+
+            {busy
+              ? "Please wait..."
+              : "Download Invoice"}
+
+          </span>
 
         </button>
 
       </div>
 
+      {/* SUCCESS OR ERROR MESSAGE */}
+
       {message && (
 
         <p
-
           role="status"
-
-          className="text-xs text-slate-600"
-
+          className={`text-xs font-medium ${
+            messageType === "error"
+              ? "text-red-600"
+              : "text-green-600"
+          }`}
         >
 
           {message}
@@ -222,4 +267,6 @@ export default function InvoiceActions({
 
   );
 
-}
+};
+
+export default InvoiceActions;
