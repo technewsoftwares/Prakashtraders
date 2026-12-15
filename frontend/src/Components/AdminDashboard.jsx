@@ -2582,7 +2582,7 @@ const handleDeleteProduct = async (id) => {
     <InvoiceActions
       orderId={o.order_id}
       isAdmin={true}
-      isTestOrder={o.is_test_order === true}
+      isTestOrder={o.is_test_order !== false}
       isPaid={o.status === "PAID"}
     />
 
