@@ -122,22 +122,53 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 REST_FRAMEWORK = {
+
     "DEFAULT_AUTHENTICATION_CLASSES": (
+
         "rest_framework_simplejwt.authentication.JWTAuthentication",
+
     ),
+
     "DEFAULT_PERMISSION_CLASSES": (
+
         "rest_framework.permissions.IsAuthenticated",
+
     ),
+
+    "DEFAULT_THROTTLE_RATES": {
+
+        "send_otp": "5/min",
+
+        "verify_otp": "10/min",
+
+        "admin_login": "5/min",
+
+    },
+
 }
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=30),
 
-    'ROTATE_REFRESH_TOKENS': False,
-    'BLACKLIST_AFTER_ROTATION': False,
+    "ACCESS_TOKEN_LIFETIME": timedelta(
+        minutes=60
+    ),
 
-    'AUTH_HEADER_TYPES': ('Bearer',),
+    "REFRESH_TOKEN_LIFETIME": timedelta(
+        days=30
+    ),
+
+    "ROTATE_REFRESH_TOKENS": False,
+
+    "BLACKLIST_AFTER_ROTATION": False,
+
+    "AUTH_HEADER_TYPES": (
+        "Bearer",
+    ),
+
+    "USER_ID_FIELD": "id",
+
+    "USER_ID_CLAIM": "user_id",
+
 }
 BREVO_API_KEY = os.getenv("BREVO_API_KEY")
 
