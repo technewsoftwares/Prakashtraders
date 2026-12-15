@@ -1,16 +1,12 @@
 import { useLocation } from "react-router-dom";
+import { useEffect } from "react";
+
 import Footer from "./Components/Footer/Footer";
 import Navbar from "./Components/Navbar/Navbar";
 import AllRoutes from "./Routes/AllRoutes";
-import { useContext, useEffect } from "react";
-import { ShopContext } from "./Context/Context"
-
-
-
 
 const App = () => {
   const location = useLocation();
-  const { role } = useContext(ShopContext);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -23,12 +19,12 @@ const App = () => {
   return (
     <>
       {!hideLayout && <Navbar />}
+
       <AllRoutes />
+
       {!hideLayout && <Footer />}
     </>
   );
 };
-
-
 
 export default App;
