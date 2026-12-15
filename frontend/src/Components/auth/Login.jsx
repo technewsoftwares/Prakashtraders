@@ -1,3 +1,4 @@
+
 import axios from "axios";
 import { useContext, useState } from "react";
 import { IoCloseOutline } from "react-icons/io5";
@@ -7,156 +8,399 @@ import Loading from "../Loading";
 import { API_BASE } from "../../Config";
 
 const API = API_BASE;
+
 const Login = () => {
+
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
-  const [password, setPassword] = useState("");
   const [stage, setStage] = useState("email");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  
 
-  // ✅ USE ONLY login()
   const { login } = useContext(ShopContext);
+
   const navigate = useNavigate();
 
+  // ==========================================
+  // CUSTOMER LOGIN
+  // ==========================================
+
   const handleLogin = async (e) => {
+
     e.preventDefault();
+
+    if (isLoading) return;
+
     setError("");
 
-    // ===== ADMIN LOGIN =====
-    if (email === "admin@example.com") {
-      if (!password) {
-        setError("Please enter password for admin.");
-        return;
-      }
+    const normalizedEmail =
+      email.trim().toLowerCase();
 
-      setIsLoading(true);
-      try {
-        const response = await axios.post(
-          `${API}/api/auth/admin-login/`,
-          { email, password }
-        );
+    // ==========================================
+    // EMAIL VALIDATION
+    // ==========================================
 
-        if (response.data.success) {
-          // ✅ ADMIN ROLE
-          login(response.data.access, "admin");
-          navigate("/dashboard", { replace: true });
-        } else {
-          setError(response.data.message || "Invalid credentials");
-        }
-      } catch (err) {
-        setError("Error logging in admin.");
-      } finally {
-        setIsLoading(false);
-      }
+    if (
+      !normalizedEmail ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        normalizedEmail
+      )
+    ) {
+
+      setError("Please enter a valid email address.");
+
       return;
+
     }
 
-   // ===== USER OTP LOGIN =====
-if (stage === "email") {
-  setIsLoading(true);
+    // ==========================================
+    // ADMIN ACCOUNT PROTECTION
+    // ==========================================
 
-  try {
-    await axios.post(
-      `${API}/api/auth/send-otp/`,
-      { email }
-    );
+    if (normalizedEmail === "admin@example.com") {
 
-    setStage("otp");
-  } catch (err) {
-    console.error("SEND OTP ERROR:", err.response?.data || err);
+      setError(
+        "Please use the separate administrator login page."
+      );
 
-    setError(
-      err.response?.data?.message ||
-      err.response?.data?.detail ||
-      "Unable to send OTP. Please try again."
-    );
-  } finally {
-    setIsLoading(false);
-  }
+      return;
 
-  return;
-}
+    }
 
-    // ===== USER OTP LOGIN =====
-    if (stage === "otp") {
-      try {
+    setIsLoading(true);
+
+    try {
+
+      // ==========================================
+      // STEP 1: SEND OTP
+      // ==========================================
+
+      if (stage === "email") {
+
+        await axios.post(
+          `${API}/api/auth/send-otp/`,
+          {
+            email: normalizedEmail,
+          },
+          {
+            timeout: 30000,
+          }
+        );
+
+        setEmail(normalizedEmail);
+        setStage("otp");
+        setOtp("");
+
+        return;
+
+      }
+
+      // ==========================================
+      // STEP 2: VERIFY OTP
+      // ==========================================
+
+      if (stage === "otp") {
+
+        const enteredOtp = otp.trim();
+
+        if (!enteredOtp) {
+
+          setError("Please enter the OTP.");
+
+          return;
+
+        }
+
         const response = await axios.post(
           `${API}/api/auth/verify-otp/`,
-          { email, otp }
+          {
+            email: normalizedEmail,
+            otp: enteredOtp,
+          },
+          {
+            timeout: 30000,
+          }
         );
 
-        if (response.data.success) {
+        const data = response.data;
 
-    console.log("VERIFY OTP RESPONSE:", response.data);
-    console.log("ACCESS:", response.data.access);
+        // Validate OTP verification result
 
-    login(
-      response.data.access,
-      response.data.refresh,
-      "user"
-    );
+        if (data?.success !== true) {
 
-    navigate("/", { replace: true });
-} else {
-          setError(response.data.message || "Invalid OTP");
+          setError(
+            data?.message ||
+            "Invalid OTP. Please try again."
+          );
+
+          return;
+
         }
-      } catch {
-        setError("Error verifying OTP.");
+
+        // ==========================================
+        // VALIDATE CUSTOMER TOKENS
+        // ==========================================
+
+        const access = data.access;
+        const refresh = data.refresh;
+
+        if (
+          typeof access !== "string" ||
+          !access.trim() ||
+          typeof refresh !== "string" ||
+          !refresh.trim()
+        ) {
+
+          setError(
+            "Login session was not received correctly. Please try again."
+          );
+
+          return;
+
+        }
+
+        // Reject explicitly identified admin accounts
+
+        if (
+          data.role === "admin" ||
+          data.is_staff === true ||
+          data.is_superuser === true ||
+          data.user?.is_staff === true ||
+          data.user?.is_superuser === true
+        ) {
+
+          setError(
+            "Administrator accounts must use the admin login page."
+          );
+
+          return;
+
+        }
+
+        // ==========================================
+        // CENTRALIZED CUSTOMER SESSION
+        // ==========================================
+
+        const loggedIn = login(
+          access,
+          refresh,
+          "user"
+        );
+
+        if (loggedIn !== true) {
+
+          setError(
+            "Unable to establish a secure login session."
+          );
+
+          return;
+
+        }
+
+        setOtp("");
+
+        navigate("/", {
+          replace: true,
+        });
+
       }
+
+    } catch (err) {
+
+      setError(
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.response?.data?.detail ||
+        (
+          stage === "email"
+            ? "Unable to send OTP. Please try again."
+            : "Unable to verify OTP. Please try again."
+        )
+      );
+
+    } finally {
+
+      setIsLoading(false);
+
     }
+
   };
 
-  const handleClose = () => navigate("/");
+  // ==========================================
+  // CHANGE EMAIL
+  // ==========================================
+
+  const handleChangeEmail = () => {
+
+    if (isLoading) return;
+
+    setStage("email");
+    setOtp("");
+    setError("");
+
+  };
+
+  // ==========================================
+  // CLOSE LOGIN
+  // ==========================================
+
+  const handleClose = () => {
+
+    if (isLoading) return;
+
+    navigate("/");
+
+  };
+
+  // ==========================================
+  // LOGIN INTERFACE
+  // ==========================================
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-gray-900 bg-opacity-40 z-50">
-      <div className="bg-black p-12 w-[500px] shadow-lg">
-        <button className="float-right" onClick={handleClose}>
+
+    <div className="fixed inset-0 flex items-center justify-center bg-gray-900 bg-opacity-40 z-50 px-4">
+
+      <div className="bg-black text-white p-8 sm:p-12 w-full max-w-[500px] shadow-lg">
+
+        {/* CLOSE BUTTON */}
+
+        <button
+          type="button"
+          disabled={isLoading}
+          onClick={handleClose}
+          className="float-right disabled:opacity-50"
+          aria-label="Close login"
+        >
+
           <IoCloseOutline className="w-6 h-6" />
+
         </button>
-        <center>Please enter your Email ID </center><br /> 
+
+        {/* LOGIN TITLE */}
+
+        <div className="text-center mb-6">
+
+          <h2 className="text-xl font-semibold">
+
+            {stage === "email"
+              ? "Please enter your Email ID"
+              : "Verify your Email ID"}
+
+          </h2>
+
+          {stage === "otp" && (
+
+            <p className="text-sm text-gray-400 mt-3 break-all">
+
+              OTP sent to {email}
+
+            </p>
+
+          )}
+
+        </div>
+
+        {/* LOGIN FORM */}
 
         <form onSubmit={handleLogin}>
-          {email === "admin@example.com" ? (
-            <input
-              type="password"
-              placeholder="Enter Admin Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              className="w-full h-14 text-center bg-black border border-gray-800"
-            />
-          ) : stage === "email" ? (
+
+          {stage === "email" ? (
+
             <input
               type="email"
-              placeholder="Enter your Email ID "
+              placeholder="Enter your Email ID"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) =>
+                setEmail(e.target.value)
+              }
+              disabled={isLoading}
+              autoComplete="email"
               required
-              className="w-full h-14 text-center bg-black border border-gray-800"
+              className="w-full h-14 text-center text-white bg-black border border-gray-800 outline-none focus:border-teal-500"
             />
+
           ) : (
+
             <input
               type="text"
               placeholder="Enter OTP"
               value={otp}
-              onChange={(e) => setOtp(e.target.value)}
+              onChange={(e) =>
+                setOtp(e.target.value)
+              }
+              disabled={isLoading}
+              autoComplete="one-time-code"
+              inputMode="numeric"
               required
-              className="w-full h-14 text-center bg-black border border-gray-800"
+              className="w-full h-14 text-center text-white bg-black border border-gray-800 outline-none focus:border-teal-500"
             />
+
           )}
 
-          <button className="bg-teal-500 w-full h-14 mt-4">
-            {isLoading ? <Loading text="Processing" /> : "Continue"}
+          {/* CONTINUE BUTTON */}
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="bg-teal-500 hover:bg-teal-600 text-white w-full h-14 mt-4 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+
+            {isLoading ? (
+
+              <Loading text="Processing" />
+
+            ) : stage === "email" ? (
+
+              "Continue"
+
+            ) : (
+
+              "Verify & Login"
+
+            )}
+
           </button>
 
-          {error && <p className="text-red-500 text-xs mt-2">{error}</p>}
+          {/* CHANGE EMAIL BUTTON */}
+
+          {stage === "otp" && (
+
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={handleChangeEmail}
+              className="w-full text-center text-sm text-teal-400 mt-4 hover:text-teal-300"
+            >
+
+              Change Email Address
+
+            </button>
+
+          )}
+
+          {/* ERROR MESSAGE */}
+
+          {error && (
+
+            <p
+              role="alert"
+              className="text-red-500 text-sm mt-4 text-center"
+            >
+
+              {error}
+
+            </p>
+
+          )}
+
         </form>
+
       </div>
+
     </div>
+
   );
+
 };
 
 export default Login;
