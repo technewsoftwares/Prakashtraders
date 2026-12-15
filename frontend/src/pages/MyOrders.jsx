@@ -13,8 +13,6 @@ import {
 } from "lucide-react";
 
 import axiosInstance from "../axiosInstance";
-
-// CUSTOMER INVOICE COMPONENT
 import InvoiceActions from "../Components/InvoiceActions";
 
 const MyOrders = () => {
@@ -45,6 +43,8 @@ const MyOrders = () => {
       );
 
     } catch (error) {
+
+      console.error("FETCH ORDERS ERROR:", error);
 
       setError(
         "Unable to load your orders. Please try again."
@@ -206,6 +206,7 @@ const MyOrders = () => {
           </p>
 
           <button
+            type="button"
             onClick={fetchOrders}
             className="bg-indigo-600 text-white px-6 py-3 rounded-xl"
           >
@@ -242,6 +243,7 @@ const MyOrders = () => {
         </p>
 
         <button
+          type="button"
           onClick={() =>
             navigate("/products/all-products")
           }
@@ -281,6 +283,7 @@ const MyOrders = () => {
           </div>
 
           <button
+            type="button"
             onClick={fetchOrders}
             className="flex items-center gap-2 bg-white border border-slate-200 text-slate-700 px-4 py-3 rounded-xl hover:bg-slate-100"
           >
@@ -501,7 +504,7 @@ const MyOrders = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
 
-                  {/* COURIER */}
+                  {/* COURIER PARTNER */}
 
                   <div className="bg-white rounded-xl p-4">
 
@@ -520,7 +523,7 @@ const MyOrders = () => {
 
                   </div>
 
-                  {/* AWB */}
+                  {/* AWB NUMBER */}
 
                   <div className="bg-white rounded-xl p-4">
 
@@ -657,37 +660,57 @@ const MyOrders = () => {
 
               <div className="border-t border-slate-200 p-5 sm:p-6 flex flex-wrap items-center justify-end gap-3">
 
-                {/* CUSTOMER INVOICE DOWNLOAD */}
+                {/* VERIFIED CUSTOMER INVOICE */}
 
-                <InvoiceActions
-                  orderId={order.order_id}
-                  isAdmin={false}
-                  isTestOrder={order.is_test_order === true}
-                  isPaid={order.status === "PAID"}
-                />
+                {order.is_test_order === false &&
+                  order.status === "PAID" && (
 
-                {/* CONTINUE SHOPPING BUTTON */}
+                    <InvoiceActions
+                      orderId={order.order_id}
+                      isAdmin={false}
+                      isTestOrder={false}
+                      isPaid={true}
+                    />
+
+                )}
+
+                {/* CONTINUE SHOPPING */}
 
                 <button
+                  type="button"
                   onClick={() =>
                     navigate("/products/all-products")
                   }
-                  className="border border-slate-300 text-slate-700 font-semibold px-5 py-3 rounded-xl hover:bg-slate-100"
+                  className="
+                    border border-slate-300
+                    bg-white text-slate-700
+                    font-semibold
+                    px-5 py-3 rounded-xl
+                    hover:bg-slate-100
+                    transition-all
+                  "
                 >
 
                   Continue Shopping
 
                 </button>
 
-                {/* TRACK ORDER BUTTON */}
+                {/* TRACK ORDER */}
 
                 <button
+                  type="button"
                   onClick={() =>
                     navigate(
                       `/track-order/${order.order_id}`
                     )
                   }
-                  className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-3 rounded-xl"
+                  className="
+                    flex items-center gap-2
+                    bg-indigo-600 hover:bg-indigo-700
+                    text-white font-bold
+                    px-5 py-3 rounded-xl
+                    transition-all
+                  "
                 >
 
                   <MapPin size={18} />
