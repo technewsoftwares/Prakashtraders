@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 
 from django.shortcuts import get_object_or_404
 
@@ -12,23 +13,6 @@ from products.models import Product
 from products.serializers import ProductListSerializer
 
 from .models import Wishlist
-
-
-class IsCustomer(BasePermission):
-
-    message = "Customer account required."
-
-    def has_permission(self, request, view):
-
-        user = request.user
-
-        return bool(
-            user
-            and user.is_authenticated
-            and user.is_active
-            and not user.is_staff
-            and not user.is_superuser
-        )
 
 
 class WishlistInputSerializer(serializers.Serializer):
