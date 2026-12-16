@@ -1,3 +1,4 @@
+
 from django.db import models
 from django.contrib.auth.models import User
 
@@ -26,33 +27,48 @@ class Product(models.Model):
 
     brand = models.CharField(max_length=100)
 
-    price = models.DecimalField(max_digits=10, decimal_places=2)
-    
+    price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2
+    )
+
     discount_price = models.DecimalField(
-        max_digits=10, 
-        decimal_places=2, 
-        null=True, 
+        max_digits=10,
+        decimal_places=2,
+        null=True,
         blank=True
     )
 
     stock = models.PositiveIntegerField(default=0)
-
     rating = models.FloatField(default=0)
     reviews_count = models.PositiveIntegerField(default=0)
 
-    # --- CHANGED: Use ImageFields to handle file uploads from React ---
-    image_1 = models.ImageField(upload_to='products/', null=True, blank=True)
-    image_2 = models.ImageField(upload_to='products/', null=True, blank=True)
-    image_3 = models.ImageField(upload_to='products/', null=True, blank=True)
+    image_1 = models.ImageField(
+        upload_to="products/",
+        null=True,
+        blank=True
+    )
 
-    # --- ADDED: To support the "Best Product" checkbox in Dashboard ---
+    image_2 = models.ImageField(
+        upload_to="products/",
+        null=True,
+        blank=True
+    )
+
+    image_3 = models.ImageField(
+        upload_to="products/",
+        null=True,
+        blank=True
+    )
+
     is_best_product = models.BooleanField(default=False)
-
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.name
+
+
 class OTP(models.Model):
     email = models.EmailField()
     otp = models.CharField(max_length=6)
@@ -63,7 +79,10 @@ class OTP(models.Model):
 
 
 class UserProfile(models.Model):
-    user = models.OneToOneField(User, on_delete=models.CASCADE)
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE
+    )
 
     title = models.CharField(max_length=10, blank=True)
     first_name = models.CharField(max_length=50, blank=True)
@@ -79,8 +98,13 @@ class UserProfile(models.Model):
     def __str__(self):
         return self.user.email
 
+
 class UserAddress(models.Model):
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="addresses")
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="addresses"
+    )
 
     full_name = models.CharField(max_length=100)
     mobile = models.CharField(max_length=15)
@@ -95,13 +119,18 @@ class UserAddress(models.Model):
 
     address_type = models.CharField(
         max_length=10,
-        choices=[("home", "Home"), ("work", "Work"), ("other", "Other")]
+        choices=[
+            ("home", "Home"),
+            ("work", "Work"),
+            ("other", "Other")
+        ]
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return f"{self.full_name} - {self.city}"
+
 
 class CorporateEnquiry(models.Model):
     ENQUIRY_TYPE_CHOICES = (
@@ -140,3 +169,37 @@ class CorporateEnquiry(models.Model):
 
     def __str__(self):
         return f"{self.name} - {self.enquiry_type}"
+
+
+# ==========================================
+# CUSTOMER WISHLIST
+# ==========================================
+
+class Wishlist(models.Model):
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="wishlist_items"
+    )
+
+    product = models.ForeignKey(
+        "products.Product",
+        on_delete=models.CASCADE,
+        related_name="wishlist_entries"
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "product"],
+                name="unique_user_wishlist_product"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user_id} - {self.product_id}"
