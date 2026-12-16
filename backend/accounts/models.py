@@ -203,3 +203,44 @@ class Wishlist(models.Model):
 
     def __str__(self):
         return f"{self.user_id} - {self.product_id}"
+
+class CartItem(models.Model):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="cart_items"
+    )
+
+    product = models.ForeignKey(
+        "products.Product",
+        on_delete=models.CASCADE,
+        related_name="customer_cart_items"
+    )
+
+    quantity = models.PositiveIntegerField(default=1)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "product"],
+                name="unique_customer_cart_product"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    quantity__gte=1,
+                    quantity__lte=100
+                ),
+                name="valid_customer_cart_quantity"
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.user_id} - "
+            f"{self.product_id} x {self.quantity}"
+        )
