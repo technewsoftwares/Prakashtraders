@@ -141,17 +141,15 @@ const WeekBest = () => {
   };
 
   // Handler for Cart
-  const handleAddToCart = (e, product) => {
+  const handleAddToCart = async (e, product) => {
     e.preventDefault();
     e.stopPropagation();
-
     const itemToAdd = {
       ...product,
       image: getProductImage(product),
     };
-
+    await addToCart(itemToAdd);
     const isAdded = addToCart(itemToAdd);
-
     if (isAdded) {
       toast.success("Added to Cart 🛒");
     } else {
