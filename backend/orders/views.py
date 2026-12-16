@@ -38,7 +38,7 @@ from .customer_shipping import calculate_shipping, ShippingQuoteSerializer
 
 def validate_order_items(request, items):
 
-    if not isinstance(items, list) or not items:
+    if not isinstance(items, list) or not items or len(items) > 50:
         raise ValueError("Your cart is empty.")
 
     quantities = {}
@@ -49,7 +49,7 @@ def validate_order_items(request, items):
             raise ValueError("Invalid cart item.")
 
         product_id = str(item.get("id", ""))
-        quantity = str(item.get("qty", 1))
+        quantity = str(item.get("qty", ""))
 
         if not product_id.isascii() or not product_id.isdigit():
             raise ValueError("Invalid product ID.")
@@ -60,12 +60,15 @@ def validate_order_items(request, items):
         product_id = int(product_id)
         quantity = int(quantity)
 
-        if product_id <= 0 or quantity <= 0:
+        if product_id <= 0 or not 1 <= quantity <= 100:
             raise ValueError("Invalid product or quantity.")
 
         quantities[product_id] = (
             quantities.get(product_id, 0) + quantity
         )
+
+    if sum(quantities.values()) != 1:
+        raise ValueError("Only one physical product is supported per order.")
 
     verified_items = []
     total_amount = Decimal("0.00")
@@ -172,7 +175,7 @@ def create_order(request):
         if not isinstance(mobile, str) or not re.fullmatch(r"[6-9][0-9]{9}", mobile.strip()):
             return JsonResponse({"error": "Enter a valid 10-digit Indian mobile number."}, status=400)
         data["mobile"] = mobile.strip()
-        email = data.get("email") or request.user.email
+        email = request.user.email
         try:
             if not isinstance(email, str) or len(email.strip()) > 254:
                 raise ValidationError("Invalid email")
@@ -222,7 +225,7 @@ def create_order(request):
             "customer_details": {
                 "customer_id": order_id,
                 "customer_name": data.get("name", "Customer"),
-                "customer_email": (data.get("email") or request.user.email or "customer@example.com"),
+                "customer_email": data["email"],
                 "customer_phone": data.get("mobile", "")
             },
             "order_meta": {
