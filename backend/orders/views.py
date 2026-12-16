@@ -1,4 +1,3 @@
-import os
 from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 import hmac
 import hashlib
@@ -39,7 +38,7 @@ from .customer_shipping import calculate_shipping, ShippingQuoteSerializer
 
 def validate_order_items(request, items):
 
-    if not isinstance(items, list) or not items or len(items) > 50:
+    if not isinstance(items, list) or not items:
         raise ValueError("Your cart is empty.")
 
     quantities = {}
@@ -50,7 +49,7 @@ def validate_order_items(request, items):
             raise ValueError("Invalid cart item.")
 
         product_id = str(item.get("id", ""))
-        quantity = str(item.get("qty", ""))
+        quantity = str(item.get("qty", 1))
 
         if not product_id.isascii() or not product_id.isdigit():
             raise ValueError("Invalid product ID.")
@@ -61,15 +60,12 @@ def validate_order_items(request, items):
         product_id = int(product_id)
         quantity = int(quantity)
 
-        if product_id <= 0 or not 1 <= quantity <= 100:
+        if product_id <= 0 or quantity <= 0:
             raise ValueError("Invalid product or quantity.")
 
         quantities[product_id] = (
             quantities.get(product_id, 0) + quantity
         )
-
-    if sum(quantities.values()) != 1:
-        raise ValueError("Only one physical product is supported per order.")
 
     verified_items = []
     total_amount = Decimal("0.00")
@@ -135,10 +131,30 @@ def validate_order_items(request, items):
 @permission_classes([IsCustomer])
 def create_order(request):
 
-    if os.environ.get("PAYMENT_LIVE_ENABLED", "false").lower() != "true":
-        return JsonResponse({"error": "Online payments are disabled."}, status=503)
-    if not settings.CASHFREE_CLIENT_ID or not settings.CASHFREE_CLIENT_SECRET:
-        return JsonResponse({"error": "Payment gateway is not configured."}, status=503)
+    from .billing_config import billing_status
+    from .shiprocket_views import live_enabled
+
+    if not billing_status()["ready"] or not live_enabled():
+
+        return JsonResponse({
+            "error": (
+                "Online ordering is temporarily unavailable. "
+                "Please contact Prakash Traders."
+            ),
+            "code": "CHECKOUT_DISABLED"
+        }, status=503)
+
+    # Keep checkout closed until the complete
+    # verified billing and fulfillment workflow
+    # has been approved.
+
+    return JsonResponse({
+        "error": (
+            "Online ordering is awaiting final "
+            "billing and fulfillment verification."
+        ),
+        "code": "CHECKOUT_DISABLED"
+    }, status=503)
 
     try:
         if not isinstance(request.data, dict):
@@ -156,7 +172,7 @@ def create_order(request):
         if not isinstance(mobile, str) or not re.fullmatch(r"[6-9][0-9]{9}", mobile.strip()):
             return JsonResponse({"error": "Enter a valid 10-digit Indian mobile number."}, status=400)
         data["mobile"] = mobile.strip()
-        email = request.user.email
+        email = data.get("email") or request.user.email
         try:
             if not isinstance(email, str) or len(email.strip()) > 254:
                 raise ValidationError("Invalid email")
@@ -197,51 +213,150 @@ def create_order(request):
         except RuntimeError:
             return JsonResponse({"error": "Unable to verify shipping charge."}, status=503)
 
-        try:
-            checkout_key = uuid.UUID(str(data.get("checkout_key", "")))
-        except (ValueError, TypeError):
-            return JsonResponse({"error": "Invalid checkout reference."}, status=400)
-        order_id = "PT_" + hashlib.sha256(f"{request.user.pk}:{checkout_key}".encode()).hexdigest()[:32]
-        with db_transaction.atomic():
-            type(request.user).objects.select_for_update().get(pk=request.user.pk)
-            product = Product.objects.select_for_update().get(pk=items[0]["id"])
-            order = Order.objects.filter(order_id=order_id, user=request.user).first()
-            if order is None:
-                if not product.is_active or product.stock < 1 or product.price != product_subtotal:
-                    return JsonResponse({"error": "Stock or price changed. Refresh checkout."}, status=409)
-                if Order.objects.filter(user=request.user, status="PENDING", order_id__startswith="PT_").exists():
-                    return JsonResponse({"error": "An earlier checkout is pending. Contact support before paying again."}, status=409)
-                order = Order.objects.create(user=request.user, order_id=order_id, cashfree_order_id=order_id,
-                    name=data["name"], mobile=data["mobile"], email=data["email"], address=data["address"],
-                    city=data["city"], district=data["district"], state=data["state"], pincode=data["pincode"],
-                    product_subtotal=product_subtotal, shipping_charge=shipping_charge,
-                    selected_courier_id=str(selected_courier["courier_id"]), selected_courier_name=selected_courier["courier_name"],
-                    package_details=quote["package"], total_amount=verified_amount, status="PENDING", is_test_order=False)
-                OrderItem.objects.create(order=order, billing_snapshot=items[0]["billing_snapshot"],
-                    product_name=items[0]["name"], product_image=items[0]["image"], price=items[0]["price"], quantity=1)
-                product.stock -= 1
-                product.save(update_fields=["stock"])
-            elif order.status != "PENDING" or order.total_amount != verified_amount or order.items.first().billing_snapshot.get("product_id") != product.pk:
-                return JsonResponse({"error": "Checkout reference already used. Check My Orders."}, status=409)
-        payload = {"order_id": order_id, "order_amount": float(order.total_amount), "order_currency": "INR",
-            "customer_details": {"customer_id": str(request.user.pk), "customer_name": order.name,
-                "customer_email": order.email, "customer_phone": order.mobile},
-            "order_meta": {"notify_url": "https://backend-yprm.onrender.com/api/webhook/"}}
-        headers = {"x-client-id": settings.CASHFREE_CLIENT_ID, "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
-            "x-api-version": "2023-08-01", "x-idempotency-key": str(checkout_key), "Content-Type": "application/json"}
-        response = requests.post("https://api.cashfree.com/pg/orders", json=payload, headers=headers, timeout=30)
-        if response.status_code == 409:
-            response = requests.get(f"https://api.cashfree.com/pg/orders/{order_id}", headers=headers, timeout=30)
-        response.raise_for_status()
-        result = response.json()
-        if (result.get("order_id") != order_id or result.get("order_currency") != "INR" or
-                Decimal(str(result.get("order_amount"))) != order.total_amount or result.get("order_status") != "ACTIVE" or not result.get("payment_session_id")):
-            return JsonResponse({"error": "Payment session could not be confirmed. Contact support."}, status=503)
-        return JsonResponse({"order_id": order_id, "payment_session_id": result["payment_session_id"]})
-    except Exception:
-        traceback.print_exc()
-        return JsonResponse({"error": "Checkout could not be confirmed. Check My Orders or contact support before retrying."}, status=503)
+        order_id = f"ORD_{uuid.uuid4().hex[:10]}"
 
+        payload = {
+            "order_id": order_id,
+            "order_amount": amount,
+            "order_currency": "INR",
+            "customer_details": {
+                "customer_id": order_id,
+                "customer_name": data.get("name", "Customer"),
+                "customer_email": (data.get("email") or request.user.email or "customer@example.com"),
+                "customer_phone": data.get("mobile", "")
+            },
+            "order_meta": {
+                "notify_url": "https://backend-yprm.onrender.com/api/webhook/"
+            }
+        }
+
+
+        headers = {
+            "x-client-id": settings.CASHFREE_CLIENT_ID,
+            "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
+            "x-api-version": "2023-08-01",
+            "Content-Type": "application/json"
+        }
+
+        # ================= ADMIN EMAIL =================
+        
+        items_html = ""
+        
+        for item in items:
+            items_html += f"""
+            • {escape(str(item.get('name', '')))}<br>
+            Qty : {item.get('qty', 1)}<br>
+            Price : ₹{item.get('price')}<br><br>
+            """
+        
+        admin_message = f"""
+        <h2>🛒 New Order Received</h2>
+        
+        <b>Name:</b> {escape(str(data.get("name", "")))}<br>
+        <b>Mobile:</b> {escape(str(data.get("mobile", "")))}<br>
+        <b>Email:</b> {escape(str(data.get("email", "")))}<br><br>
+        
+        <b>Address</b><br>
+        
+        {escape(str(data.get("address", "")))}<br>
+        {escape(str(data.get("city", "")))}<br>
+        {escape(str(data.get("district", "")))}<br>
+        {escape(str(data.get("state", "")))}<br>
+        {escape(str(data.get("pincode", "")))}<br><br>
+        
+        <h3>Products</h3>
+        
+        {items_html}
+        
+        <hr>
+        
+        <h3>Total : ₹{amount}</h3>
+        """
+        
+        try:
+            send_brevo_email(
+                to_email="sathishns1011@gmail.com",
+                subject="🛒 New Order Received",
+                message=admin_message
+            )
+            print("ADMIN EMAIL SENT SUCCESSFULLY")
+
+        except Exception as email_error:
+            print("⚠️ ADMIN EMAIL FAILED:", email_error)
+            traceback.print_exc()       
+
+        response = requests.post(
+            "https://api.cashfree.com/pg/orders",
+            json=payload,
+            headers=headers,
+            timeout=30
+        )
+
+        print("CASHFREE STATUS:", response.status_code)
+
+        result = response.json()
+
+        if response.status_code not in (200, 201):
+            return JsonResponse(result, status=response.status_code)
+
+        
+        order = Order.objects.create(
+            user=request.user,
+            order_id=order_id,
+            cashfree_order_id=order_id,
+            name=data.get("name", ""),
+            mobile=data.get("mobile", ""),
+            email=(
+                data.get("email")
+                or request.user.email
+                or ""
+            ),
+
+            address=data.get("address", ""),
+            city=data.get("city", ""),
+            district=data.get("district", ""),
+            state=data.get("state", ""),
+            pincode=data.get("pincode", ""),
+            product_subtotal=product_subtotal,
+            shipping_charge=shipping_charge,
+            selected_courier_id=str(selected_courier["courier_id"]),
+            selected_courier_name=selected_courier["courier_name"],
+            package_details=quote["package"],
+            total_amount=verified_amount,
+            status="PENDING"
+        )
+
+
+        OrderTracking.objects.create(
+            order=order,
+            status="ORDER_PLACED",
+            message="Your order has been placed successfully."
+        )
+
+        for item in items:
+            OrderItem.objects.create(
+                order=order,
+                billing_snapshot=item["billing_snapshot"],
+                product_name=item.get("name", ""),
+                product_image=item.get("image") or item.get("image_1"),
+                price=item.get("price", 0),
+                quantity=item.get("qty", 1),
+            )
+
+        return JsonResponse({
+            "order_id": order_id,
+            "payment_session_id": result["payment_session_id"]
+        })
+
+    except Exception as e:
+        print("========== CREATE ORDER ERROR ==========")
+        traceback.print_exc()
+        print("ERROR TYPE:", type(e).__name__)
+        print("ERROR:", str(e))
+
+        return JsonResponse({
+            "error": str(e)
+        }, status=500)
 
 def send_payment_confirmation_emails(order, transaction_id):
     """
@@ -352,12 +467,6 @@ def process_successful_payment(order_id, payment_id, amount=None):
         if payment_amount != order.total_amount:
             raise ValueError("Payment amount does not match order total")
 
-        if already_paid:
-            if existing_transaction and existing_transaction.transaction_id == str(payment_id) and existing_transaction.amount == payment_amount:
-                return order, existing_transaction
-            raise ValueError("Paid order requires reconciliation")
-        if Transaction.objects.filter(transaction_id=str(payment_id)).exclude(order=order).exists():
-            raise ValueError("Payment already assigned")
         if existing_transaction:
             existing_transaction.transaction_id = str(payment_id)
             existing_transaction.amount = payment_amount
@@ -378,8 +487,6 @@ def process_successful_payment(order_id, payment_id, amount=None):
             order.status = "PAID"
             order.save(update_fields=["status"])
 
-        if order.order_id.startswith("PT_"):
-            OrderTracking.objects.get_or_create(order=order, status="ORDER_PLACED", defaults={"message": "Payment received. Order placed."})
         should_send_email = not already_paid
 
     # Send after the database transaction commits.
@@ -442,7 +549,7 @@ def verify_payment(request):
         successful_payment = next(
             (
                 payment for payment in payments
-                if payment.get("payment_status") == "SUCCESS" and payment.get("payment_currency") == "INR"
+                if payment.get("payment_status") == "SUCCESS"
             ),
             None
         )
@@ -624,7 +731,7 @@ def payment_webhook(request):
         # Process successful payment
         # -----------------------------------------
 
-        if payment_status == "SUCCESS" and payment_data.get("payment_currency") == "INR":
+        if payment_status == "SUCCESS":
         
             order, transaction_obj = process_successful_payment(
                 order_id=cashfree_order_id,
@@ -682,8 +789,6 @@ def delete_order(request, order_id):
 
     try:
         order = Order.objects.get(order_id=order_id)
-        if order.order_id.startswith("PT_"):
-            return JsonResponse({"error": "Payment orders must be reconciled, not deleted."}, status=409)
         order.delete()
 
         return JsonResponse({
