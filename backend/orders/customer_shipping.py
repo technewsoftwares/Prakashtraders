@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 
 import math
 
@@ -237,7 +238,7 @@ def calculate_shipping(pincode, items):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCustomer])
 def customer_shipping_quote(request):
 
     serializer = ShippingQuoteSerializer(
