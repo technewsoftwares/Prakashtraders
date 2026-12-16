@@ -192,16 +192,19 @@ const CategoryProducts = () => {
     });
 
   // Wishlist handler
-  const handleAddToWishlist = (e, product) => {
+  const handleAddToWishlist = async (e, product) => {
+
     e.preventDefault();
     e.stopPropagation();
-
     const wishlistItem = {
       ...product,
-      image: toFullImageUrl(getFirstValidImage(product)),
-    };
 
-    const isAdded = addToWishlist(wishlistItem);
+      image: toFullImageUrl(
+        getFirstValidImage(product)
+      ),
+   };
+
+  await addToWishlist(wishlistItem);
 
     if (isAdded) {
       toast.success("Added to Wishlist ❤️", {
