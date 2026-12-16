@@ -3,6 +3,7 @@ import {
   createContext,
   useEffect,
   useState,
+  useRef,
 } from "react";
 
 import axiosInstance from "../axiosInstance";
@@ -39,6 +40,7 @@ const readStoredArray = (key) => {
     const parsed = saved ? JSON.parse(saved) : [];
 
     return Array.isArray(parsed) ? parsed : [];
+
   } catch {
     return [];
   }
@@ -78,6 +80,7 @@ const decodeToken = (token) => {
     );
 
     return JSON.parse(atob(padded));
+
   } catch {
     return null;
   }
@@ -91,6 +94,7 @@ const validateTokenPair = (
   accessToken,
   refreshToken
 ) => {
+
   const access = decodeToken(accessToken);
   const refresh = decodeToken(refreshToken);
 
@@ -114,10 +118,11 @@ const validateTokenPair = (
 };
 
 // ==========================================
-// READ CURRENT AUTHENTICATION SESSION
+// READ AUTHENTICATION SESSION
 // ==========================================
 
 const readAuthSession = () => {
+
   const accessToken =
     localStorage.getItem("access_token");
 
@@ -133,9 +138,8 @@ const readAuthSession = () => {
   const sessionId =
     localStorage.getItem("auth_session_id");
 
-  // IMPORTANT:
-  // This function only reads storage.
-  // It must never remove authentication keys.
+  // Read-only validation.
+  // Never delete authentication credentials here.
 
   if (
     !accessToken ||
@@ -178,6 +182,43 @@ const readAuthSession = () => {
 };
 
 // ==========================================
+// IMAGE NORMALIZATION
+// ==========================================
+
+const toFullImageUrl = (img) => {
+
+  if (!img || typeof img !== "string") {
+    return "/image.jpeg";
+  }
+
+  if (img.startsWith("http")) {
+    return img;
+  }
+
+  try {
+    return new URL(
+      img,
+      `${API_BASE.replace(/\/+$/, "")}/`
+    ).href;
+  } catch {
+    return "/image.jpeg";
+  }
+};
+
+const normalizeProduct = (product) => ({
+  ...product,
+
+  image: toFullImageUrl(
+    product?.image ||
+    product?.image_1 ||
+    product?.image_2 ||
+    product?.image_3 ||
+    product?.image_4 ||
+    product?.image_5
+  ),
+});
+
+// ==========================================
 // CONTEXT PROVIDER
 // ==========================================
 
@@ -198,41 +239,77 @@ const ShopContextProvider = ({ children }) => {
   const role =
     authSession?.role || null;
 
+  const sessionId =
+    authSession?.sessionId || null;
+
   // ========================================
-  // CART AND WISHLIST
+  // CART STATE
   // ========================================
 
   const [cartItems, setCartItems] =
-    useState(() => readStoredArray("cartItems"));
-
-  const [wishlistItems, setWishlistItems] =
     useState(() =>
-      readStoredArray("wishlistItems")
+      readStoredArray("cartItems")
     );
+
+  // ========================================
+  // WISHLIST STATE
+  // ========================================
+
+  const [wishlistState, setWishlistState] =
+    useState({
+      sessionId: null,
+      items: [],
+      loading: false,
+      error: null,
+    });
+
+  const wishlistRequests = useRef(new Set());
+
+  const wishlistItems =
+    role === "user" &&
+    sessionId &&
+    wishlistState.sessionId === sessionId
+      ? wishlistState.items
+      : [];
+
+  const wishlistLoading = Boolean(
+    role === "user" &&
+    sessionId &&
+    (
+      wishlistState.sessionId !== sessionId ||
+      wishlistState.loading
+    )
+  );
+
+  const wishlistError =
+    wishlistState.sessionId === sessionId
+      ? wishlistState.error
+      : null;
 
   // ========================================
   // RESTORE AND SYNCHRONIZE SESSION
   // ========================================
 
   useEffect(() => {
+
     let syncTimer = null;
 
     const restoreSession = () => {
+
       const session = readAuthSession();
 
-      // Update React state only.
       // Never delete localStorage here.
 
       setAuthSession(session);
+
     };
 
     restoreSession();
 
-    // ======================================
     // CROSS-TAB SYNCHRONIZATION
-    // ======================================
 
     const handleStorageChange = (event) => {
+
       if (
         event.storageArea !== localStorage
       ) {
@@ -246,30 +323,34 @@ const ShopContextProvider = ({ children }) => {
         return;
       }
 
-      // Wait briefly for related authentication
-      // storage updates to finish.
-
       if (syncTimer !== null) {
         window.clearTimeout(syncTimer);
       }
 
       syncTimer = window.setTimeout(() => {
+
         restoreSession();
+
         syncTimer = null;
+
       }, 100);
+
     };
 
-    // ======================================
     // CURRENT-TAB SYNCHRONIZATION
-    // ======================================
 
     const handleAuthChange = () => {
+
       if (syncTimer !== null) {
+
         window.clearTimeout(syncTimer);
+
         syncTimer = null;
+
       }
 
       restoreSession();
+
     };
 
     window.addEventListener(
@@ -283,6 +364,7 @@ const ShopContextProvider = ({ children }) => {
     );
 
     return () => {
+
       if (syncTimer !== null) {
         window.clearTimeout(syncTimer);
       }
@@ -296,7 +378,9 @@ const ShopContextProvider = ({ children }) => {
         "auth:changed",
         handleAuthChange
       );
+
     };
+
   }, []);
 
   // ========================================
@@ -304,22 +388,129 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   useEffect(() => {
+
     localStorage.setItem(
       "cartItems",
       JSON.stringify(cartItems)
     );
+
   }, [cartItems]);
 
   // ========================================
-  // SAVE WISHLIST
+  // LOAD WISHLIST FROM DATABASE
   // ========================================
 
   useEffect(() => {
-    localStorage.setItem(
-      "wishlistItems",
-      JSON.stringify(wishlistItems)
-    );
-  }, [wishlistItems]);
+
+    let active = true;
+
+    const controller = new AbortController();
+
+    // Remove obsolete browser-only wishlist data.
+
+    localStorage.removeItem("wishlistItems");
+
+    if (
+      !sessionId ||
+      role !== "user"
+    ) {
+
+      setWishlistState({
+        sessionId: null,
+        items: [],
+        loading: false,
+        error: null,
+      });
+
+      return () => {
+        active = false;
+        controller.abort();
+      };
+
+    }
+
+    setWishlistState({
+      sessionId,
+      items: [],
+      loading: true,
+      error: null,
+    });
+
+    const loadWishlist = async () => {
+
+      try {
+
+        const response = await axiosInstance.get(
+          "/api/auth/wishlist/",
+          {
+            signal: controller.signal,
+          }
+        );
+
+        if (
+          !active ||
+          localStorage.getItem("auth_session_id") !==
+            sessionId
+        ) {
+          return;
+        }
+
+        if (
+          response.data?.success !== true ||
+          !Array.isArray(response.data?.wishlist)
+        ) {
+          throw new Error(
+            "Invalid wishlist response"
+          );
+        }
+
+        setWishlistState({
+          sessionId,
+          items: response.data.wishlist.map(
+            normalizeProduct
+          ),
+          loading: false,
+          error: null,
+        });
+
+      } catch {
+
+        if (
+          !active ||
+          controller.signal.aborted ||
+          localStorage.getItem("auth_session_id") !==
+            sessionId
+        ) {
+          return;
+        }
+
+        setWishlistState({
+          sessionId,
+          items: [],
+          loading: false,
+          error: "Unable to load wishlist",
+        });
+
+        toast.error(
+          "Unable to load wishlist",
+          { id: "wishlist-load-error" }
+        );
+
+      }
+
+    };
+
+    loadWishlist();
+
+    return () => {
+
+      active = false;
+
+      controller.abort();
+
+    };
+
+  }, [sessionId, role]);
 
   // ========================================
   // CENTRALIZED LOGIN
@@ -331,8 +522,7 @@ const ShopContextProvider = ({ children }) => {
     userRole
   ) => {
 
-    // Validate credentials BEFORE clearing
-    // the existing authentication session.
+    // Validate before clearing existing credentials.
 
     if (
       typeof accessToken !== "string" ||
@@ -341,11 +531,13 @@ const ShopContextProvider = ({ children }) => {
       !refreshToken.trim() ||
       typeof userRole !== "string"
     ) {
+
       toast.error(
         "Invalid login session. Please login again."
       );
 
       return false;
+
     }
 
     const normalizedRole =
@@ -354,12 +546,12 @@ const ShopContextProvider = ({ children }) => {
     if (
       !["user", "admin"].includes(normalizedRole)
     ) {
-      toast.error("Invalid account role.");
-      return false;
-    }
 
-    // Verify that both JWT tokens belong
-    // to the same account.
+      toast.error("Invalid account role.");
+
+      return false;
+
+    }
 
     if (
       !validateTokenPair(
@@ -367,11 +559,13 @@ const ShopContextProvider = ({ children }) => {
         refreshToken
       )
     ) {
+
       toast.error(
         "Authentication token mismatch. Please login again."
       );
 
       return false;
+
     }
 
     const newSessionId = createSessionId();
@@ -390,14 +584,23 @@ const ShopContextProvider = ({ children }) => {
     const nextUserId =
       nextUser?.user_id ?? nextUser?.sub;
 
-    // ======================================
     // CLEAR OLD AUTHENTICATION
-    // ======================================
 
     clearAuthStorage();
 
-    // Prevent cart and wishlist data from
-    // carrying over between known accounts.
+    // Reset wishlist when establishing a new session.
+
+    setWishlistState({
+      sessionId: null,
+      items: [],
+      loading: false,
+      error: null,
+    });
+
+    localStorage.removeItem("wishlistItems");
+
+    // Prevent cart data from carrying over
+    // between known accounts.
 
     if (
       previousSession &&
@@ -407,18 +610,17 @@ const ShopContextProvider = ({ children }) => {
         previousSession.role !== normalizedRole
       )
     ) {
+
       setCartItems([]);
-      setWishlistItems([]);
 
       localStorage.removeItem("cartItems");
-      localStorage.removeItem("wishlistItems");
+
     }
 
-    // ======================================
     // SAVE NEW AUTHENTICATION
-    // ======================================
 
     try {
+
       localStorage.setItem(
         "access_token",
         accessToken
@@ -435,15 +637,19 @@ const ShopContextProvider = ({ children }) => {
       );
 
       if (normalizedRole === "admin") {
+
         localStorage.setItem(
           "adminToken",
           accessToken
         );
+
       } else {
+
         localStorage.removeItem("adminToken");
+
       }
 
-      // Save session ID after other credentials.
+      // Save session ID last.
 
       localStorage.setItem(
         "auth_session_id",
@@ -456,6 +662,7 @@ const ShopContextProvider = ({ children }) => {
         !session ||
         session.sessionId !== newSessionId
       ) {
+
         setAuthSession(null);
 
         window.dispatchEvent(
@@ -467,13 +674,10 @@ const ShopContextProvider = ({ children }) => {
         );
 
         return false;
+
       }
 
-      // Update React Context.
-
       setAuthSession(session);
-
-      // Notify Axios and other listeners.
 
       window.dispatchEvent(
         new Event("auth:changed")
@@ -482,6 +686,7 @@ const ShopContextProvider = ({ children }) => {
       return true;
 
     } catch {
+
       if (
         localStorage.getItem("auth_session_id") ===
         newSessionId
@@ -500,7 +705,9 @@ const ShopContextProvider = ({ children }) => {
       );
 
       return false;
+
     }
+
   };
 
   // ========================================
@@ -508,6 +715,7 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   const logout = () => {
+
     clearAuthStorage();
 
     localStorage.removeItem("cartItems");
@@ -516,42 +724,26 @@ const ShopContextProvider = ({ children }) => {
     setAuthSession(null);
 
     setCartItems([]);
-    setWishlistItems([]);
+
+    setWishlistState({
+      sessionId: null,
+      items: [],
+      loading: false,
+      error: null,
+    });
 
     window.dispatchEvent(
       new Event("auth:changed")
     );
+
   };
-
-  // ========================================
-  // IMAGE NORMALIZER
-  // ========================================
-
-  const toFullImageUrl = (img) => {
-    if (!img || typeof img !== "string") {
-      return "/image.jpeg";
-    }
-
-    if (img.startsWith("http")) {
-      return img;
-    }
-
-    return `${API_BASE}${img}`;
-  };
-
-  const normalizeProduct = (product) => ({
-    ...product,
-
-    image: toFullImageUrl(
-      product?.image || product?.image_1
-    ),
-  });
 
   // ========================================
   // ADD TO CART
   // ========================================
 
   const addToCart = (product) => {
+
     const normalized =
       normalizeProduct(product);
 
@@ -564,6 +756,7 @@ const ShopContextProvider = ({ children }) => {
     }
 
     setCartItems((previous) => {
+
       if (
         previous.some(
           (item) => item.id === normalized.id
@@ -579,9 +772,11 @@ const ShopContextProvider = ({ children }) => {
           qty: 1,
         },
       ];
+
     });
 
     return true;
+
   };
 
   // ========================================
@@ -589,11 +784,13 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   const removeFromCart = (id) => {
+
     setCartItems((previous) =>
       previous.filter(
         (item) => item.id !== id
       )
     );
+
   };
 
   // ========================================
@@ -601,91 +798,279 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   const addToWishlist = async (product) => {
+
     const session = readAuthSession();
 
     if (
       !session ||
       session.role !== "user"
     ) {
+
       toast.error(
         "Please login as a customer to add items to wishlist"
       );
 
       return false;
+
     }
 
-    const normalized =
-      normalizeProduct(product);
+    const productId = Number(product?.id);
 
-    const exists = wishlistItems.some(
-      (item) => item.id === normalized.id
-    );
+    if (
+      !Number.isSafeInteger(productId) ||
+      productId <= 0
+    ) {
 
-    if (exists) {
-      toast("Already in wishlist");
+      toast.error("Invalid product");
+
+      return false;
+
+    }
+
+    if (
+      wishlistLoading ||
+      wishlistState.sessionId !== session.sessionId
+    ) {
+
+      toast(
+        "Wishlist is loading. Please wait."
+      );
+
+      return false;
+
+    }
+
+    const currentSessionId = session.sessionId;
+
+    const requestKey =
+      `${currentSessionId}:${productId}`;
+
+    // Prevent simultaneous operations
+    // on the same wishlist product.
+
+    if (wishlistRequests.current.has(requestKey)) {
       return false;
     }
 
-    const sessionId = session.sessionId;
-
-    setWishlistItems((previous) => {
-      if (
-        previous.some(
-          (item) => item.id === normalized.id
-        )
-      ) {
-        return previous;
-      }
-
-      return [
-        ...previous,
-        normalized,
-      ];
-    });
+    wishlistRequests.current.add(requestKey);
 
     try {
-      await axiosInstance.post(
+
+      const response = await axiosInstance.post(
         "/api/auth/wishlist/",
         {
-          product_id: product.id,
+          product_id: productId,
         }
       );
 
-      return (
-        localStorage.getItem("auth_session_id") ===
-        sessionId
+      if (
+        localStorage.getItem("auth_session_id") !==
+          currentSessionId
+      ) {
+        return false;
+      }
+
+      if (
+        response.data?.success !== true ||
+        !response.data?.product
+      ) {
+        throw new Error(
+          "Invalid wishlist response"
+        );
+      }
+
+      const normalized = normalizeProduct(
+        response.data.product
       );
 
+      setWishlistState((previous) => {
+
+        if (
+          previous.sessionId !== currentSessionId
+        ) {
+          return previous;
+        }
+
+        return {
+          ...previous,
+
+          items: [
+            normalized,
+            ...previous.items.filter(
+              (item) =>
+                String(item.id) !==
+                String(normalized.id)
+            ),
+          ],
+        };
+
+      });
+
+      if (response.data.created === true) {
+
+        toast.success(
+          "Added to Wishlist ❤️",
+          {
+            id: `wish-${productId}`,
+          }
+        );
+
+        return true;
+
+      }
+
+      toast(
+        "Item already in Wishlist!",
+        {
+          id: `wish-exist-${productId}`,
+        }
+      );
+
+      return false;
+
     } catch {
+
       if (
         localStorage.getItem("auth_session_id") ===
-        sessionId
+          currentSessionId
       ) {
-        setWishlistItems((previous) =>
-          previous.filter(
-            (item) => item.id !== normalized.id
-          )
-        );
 
         toast.error(
           "Unable to save item to wishlist"
         );
+
       }
 
       return false;
+
+    } finally {
+
+      wishlistRequests.current.delete(
+        requestKey
+      );
+
     }
+
   };
 
   // ========================================
   // REMOVE FROM WISHLIST
   // ========================================
 
-  const removeFromWishlist = (id) => {
-    setWishlistItems((previous) =>
-      previous.filter(
-        (item) => item.id !== id
-      )
-    );
+  const removeFromWishlist = async (id) => {
+
+    const session = readAuthSession();
+
+    if (
+      !session ||
+      session.role !== "user"
+    ) {
+
+      toast.error(
+        "Please login as a customer"
+      );
+
+      return false;
+
+    }
+
+    const productId = Number(id);
+
+    if (
+      !Number.isSafeInteger(productId) ||
+      productId <= 0
+    ) {
+      return false;
+    }
+
+    if (
+      wishlistLoading ||
+      wishlistState.sessionId !== session.sessionId
+    ) {
+      return false;
+    }
+
+    const currentSessionId = session.sessionId;
+
+    const requestKey =
+      `${currentSessionId}:${productId}`;
+
+    if (wishlistRequests.current.has(requestKey)) {
+      return false;
+    }
+
+    wishlistRequests.current.add(requestKey);
+
+    try {
+
+      const response = await axiosInstance.delete(
+        `/api/auth/wishlist/${productId}/`
+      );
+
+      if (
+        localStorage.getItem("auth_session_id") !==
+          currentSessionId
+      ) {
+        return false;
+      }
+
+      if (response.data?.success !== true) {
+        throw new Error(
+          "Unable to remove wishlist item"
+        );
+      }
+
+      setWishlistState((previous) => {
+
+        if (
+          previous.sessionId !== currentSessionId
+        ) {
+          return previous;
+        }
+
+        return {
+          ...previous,
+
+          items: previous.items.filter(
+            (item) =>
+              String(item.id) !== String(productId)
+          ),
+        };
+
+      });
+
+      toast.success(
+        "Removed from Wishlist",
+        {
+          id: `wish-remove-${productId}`,
+        }
+      );
+
+      return true;
+
+    } catch {
+
+      if (
+        localStorage.getItem("auth_session_id") ===
+          currentSessionId
+      ) {
+
+        toast.error(
+          "Unable to remove item from wishlist"
+        );
+
+      }
+
+      return false;
+
+    } finally {
+
+      wishlistRequests.current.delete(
+        requestKey
+      );
+
+    }
+
   };
 
   // ========================================
@@ -693,6 +1078,7 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   return (
+
     <ShopContext.Provider
       value={{
         isAuth,
@@ -700,17 +1086,25 @@ const ShopContextProvider = ({ children }) => {
         role,
         login,
         logout,
+
         cartItems,
         addToCart,
         removeFromCart,
+
         wishlistItems,
+        wishlistLoading,
+        wishlistError,
         addToWishlist,
         removeFromWishlist,
       }}
     >
+
       {children}
+
     </ShopContext.Provider>
+
   );
+
 };
 
 export default ShopContextProvider;
