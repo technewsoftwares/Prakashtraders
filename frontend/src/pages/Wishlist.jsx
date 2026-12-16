@@ -97,58 +97,69 @@ const Wishlist = () => {
   // MOVE PRODUCT TO CART
   // ========================================
 
-  const handleMoveToCart = async (item) => {
+ 
+const handleMoveToCart = async (item) => {
 
-    if (!startOperation(item.id)) return;
+  if (!startOperation(item.id)) {
+    return;
+  }
 
-    try {
+  const sessionId =
+    localStorage.getItem("auth_session_id");
 
-      if (Number(item.stock) <= 0) {
+  try {
 
-        toast.error(
-          "This product is currently out of stock"
-        );
+    if (
+      item.is_active === false ||
+      Number(item.stock || 0) <= 0
+    ) {
 
-        return;
-
-      }
-
-      const alreadyInCart = cartItems.some(
-        (product) =>
-          String(product.id) === String(item.id)
+      toast.error(
+        "This product is currently out of stock"
       );
 
-      const added =
-        alreadyInCart || addToCart(item);
-
-      if (!added) {
-
-        toast.error(
-          "Unable to add product to cart"
-        );
-
-        return;
-
-      }
-
-      const removed =
-        await removeFromWishlist(item.id);
-
-      if (!removed) {
-
-        toast(
-          "Product is in your cart but could not be removed from wishlist"
-        );
-
-      }
-
-    } finally {
-
-      finishOperation(item.id);
+      return;
 
     }
 
-  };
+    // Save product in the database cart.
+
+    const added = await addToCart(item);
+
+    if (!added) {
+      return;
+    }
+
+    // Do not remove another account's wishlist item.
+
+    if (
+      !sessionId ||
+      localStorage.getItem("auth_session_id") !==
+        sessionId
+    ) {
+      return;
+    }
+
+    // Remove from wishlist only after cart save succeeds.
+
+    const removed =
+      await removeFromWishlist(item.id);
+
+    if (!removed) {
+
+      toast(
+        "Product is in your cart but could not be removed from wishlist"
+      );
+
+    }
+
+  } finally {
+
+    finishOperation(item.id);
+
+  }
+
+};
 
   // ========================================
   // CUSTOMER LOGIN REQUIRED
