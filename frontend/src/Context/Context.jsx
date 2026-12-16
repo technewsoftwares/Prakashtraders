@@ -10,6 +10,7 @@ import axiosInstance from "../axiosInstance";
 import { API_BASE } from "../Config";
 import toast from "react-hot-toast";
 import usePersistentCart from "./usePersistentCart";
+
 export const ShopContext = createContext();
 
 // ==========================================
@@ -28,22 +29,6 @@ const clearAuthStorage = () => {
   AUTH_KEYS.forEach((key) => {
     localStorage.removeItem(key);
   });
-};
-
-// ==========================================
-// SAFE STORAGE READER
-// ==========================================
-
-const readStoredArray = (key) => {
-  try {
-    const saved = localStorage.getItem(key);
-    const parsed = saved ? JSON.parse(saved) : [];
-
-    return Array.isArray(parsed) ? parsed : [];
-
-  } catch {
-    return [];
-  }
 };
 
 // ==========================================
@@ -200,6 +185,7 @@ const toFullImageUrl = (img) => {
       img,
       `${API_BASE.replace(/\/+$/, "")}/`
     ).href;
+
   } catch {
     return "/image.jpeg";
   }
@@ -243,23 +229,23 @@ const ShopContextProvider = ({ children }) => {
     authSession?.sessionId || null;
 
   // ========================================
-  // CART STATE
+  // DATABASE-BACKED CART
   // ========================================
 
   const {
-  cartItems,
-  cartLoading,
-  cartError,
-  addToCart,
-  removeFromCart,
-  updateCartQuantity,
-  resetCart,
-  reloadCart,
-} = usePersistentCart(
-  sessionId,
-  role,
-  normalizeProduct
-);
+    cartItems,
+    cartLoading,
+    cartError,
+    addToCart,
+    removeFromCart,
+    updateCartQuantity,
+    resetCart,
+    reloadCart,
+  } = usePersistentCart(
+    sessionId,
+    role,
+    normalizeProduct
+  );
 
   // ========================================
   // WISHLIST STATE
@@ -463,9 +449,11 @@ const ShopContextProvider = ({ children }) => {
 
         setWishlistState({
           sessionId,
+
           items: response.data.wishlist.map(
             normalizeProduct
           ),
+
           loading: false,
           error: null,
         });
@@ -715,12 +703,22 @@ const ShopContextProvider = ({ children }) => {
 
     clearAuthStorage();
 
+    // Remove obsolete browser-only data.
+
     localStorage.removeItem("cartItems");
     localStorage.removeItem("wishlistItems");
 
+    // Clear the displayed authentication state.
+
     setAuthSession(null);
 
-    setCartItems([]);
+    // Clear displayed cart only.
+    // Database cart records are not deleted.
+
+    resetCart();
+
+    // Clear displayed wishlist only.
+    // Database wishlist records are not deleted.
 
     setWishlistState({
       sessionId: null,
@@ -736,59 +734,14 @@ const ShopContextProvider = ({ children }) => {
   };
 
   // ========================================
-  // ADD TO CART
+  // CART OPERATIONS
   // ========================================
 
-  const addToCart = (product) => {
-
-    const normalized =
-      normalizeProduct(product);
-
-    const exists = cartItems.some(
-      (item) => item.id === normalized.id
-    );
-
-    if (exists) {
-      return false;
-    }
-
-    setCartItems((previous) => {
-
-      if (
-        previous.some(
-          (item) => item.id === normalized.id
-        )
-      ) {
-        return previous;
-      }
-
-      return [
-        ...previous,
-        {
-          ...normalized,
-          qty: 1,
-        },
-      ];
-
-    });
-
-    return true;
-
-  };
-
-  // ========================================
-  // REMOVE FROM CART
-  // ========================================
-
-  const removeFromCart = (id) => {
-
-    setCartItems((previous) =>
-      previous.filter(
-        (item) => item.id !== id
-      )
-    );
-
-  };
+  // addToCart, removeFromCart and
+  // updateCartQuantity are provided by
+  // usePersistentCart.
+  //
+  // Do not declare those functions again here.
 
   // ========================================
   // ADD TO WISHLIST
@@ -1075,32 +1028,44 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   return (
-  <ShopContext.Provider
-    value={{
-      isAuth,
-      token,
-      role,
-      login,
-      logout,
 
-      cartItems,
-      cartLoading,
-      cartError,
-      addToCart,
-      removeFromCart,
-      updateCartQuantity,
-      reloadCart,
+    <ShopContext.Provider
+      value={{
 
-      wishlistItems,
-      wishlistLoading,
-      wishlistError,
-      addToWishlist,
-      removeFromWishlist,
-    }}
-  >
-    {children}
-  </ShopContext.Provider>
-);
+        // AUTHENTICATION
+
+        isAuth,
+        token,
+        role,
+        login,
+        logout,
+
+        // DATABASE CART
+
+        cartItems,
+        cartLoading,
+        cartError,
+        addToCart,
+        removeFromCart,
+        updateCartQuantity,
+        reloadCart,
+
+        // DATABASE WISHLIST
+
+        wishlistItems,
+        wishlistLoading,
+        wishlistError,
+        addToWishlist,
+        removeFromWishlist,
+
+      }}
+    >
+
+      {children}
+
+    </ShopContext.Provider>
+
+  );
 
 };
 
