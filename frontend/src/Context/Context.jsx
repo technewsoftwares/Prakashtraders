@@ -6,172 +6,46 @@ import {
   useRef,
 } from "react";
 
-import axiosInstance from "../axiosInstance";
-import { API_BASE } from "../Config";
 import toast from "react-hot-toast";
+
+import { API_BASE } from "../Config";
+
 import usePersistentCart from "./usePersistentCart";
+
+import {
+  AUTH_EVENT,
+  readSession,
+  saveSession,
+  clearSession,
+  isCurrentSession,
+  isAuthStorageKey,
+  validateTokenPair,
+  decodeToken,
+} from "../auth/sessionStorage";
+
+import {
+  customerAxios,
+  publicAxios,
+} from "../auth/apiClients";
 
 export const ShopContext = createContext();
 
 // ==========================================
-// AUTHENTICATION STORAGE
+// EMPTY WISHLIST STATE
 // ==========================================
 
-const AUTH_KEYS = [
-  "access_token",
-  "refresh_token",
-  "adminToken",
-  "role",
-  "auth_session_id",
-];
-
-const clearAuthStorage = () => {
-  AUTH_KEYS.forEach((key) => {
-    localStorage.removeItem(key);
-  });
-};
+const emptyWishlist = () => ({
+  sessionId: null,
+  items: [],
+  loading: false,
+  error: null,
+});
 
 // ==========================================
-// SESSION ID
-// ==========================================
-
-const createSessionId = () => {
-  return crypto.randomUUID();
-};
-
-// ==========================================
-// DECODE JWT PAYLOAD
-// ==========================================
-
-const decodeToken = (token) => {
-  try {
-    if (typeof token !== "string") {
-      return null;
-    }
-
-    const parts = token.split(".");
-
-    if (parts.length !== 3) {
-      return null;
-    }
-
-    const base64 = parts[1]
-      .replace(/-/g, "+")
-      .replace(/_/g, "/");
-
-    const padded = base64.padEnd(
-      Math.ceil(base64.length / 4) * 4,
-      "="
-    );
-
-    return JSON.parse(atob(padded));
-
-  } catch {
-    return null;
-  }
-};
-
-// ==========================================
-// VALIDATE TOKEN IDENTITY
-// ==========================================
-
-const validateTokenPair = (
-  accessToken,
-  refreshToken
-) => {
-
-  const access = decodeToken(accessToken);
-  const refresh = decodeToken(refreshToken);
-
-  if (!access || !refresh) {
-    return false;
-  }
-
-  const accessUser =
-    access.user_id ?? access.sub;
-
-  const refreshUser =
-    refresh.user_id ?? refresh.sub;
-
-  return (
-    accessUser != null &&
-    refreshUser != null &&
-    String(accessUser) === String(refreshUser) &&
-    access.token_type === "access" &&
-    refresh.token_type === "refresh"
-  );
-};
-
-// ==========================================
-// READ AUTHENTICATION SESSION
-// ==========================================
-
-const readAuthSession = () => {
-
-  const accessToken =
-    localStorage.getItem("access_token");
-
-  const refreshToken =
-    localStorage.getItem("refresh_token");
-
-  const adminToken =
-    localStorage.getItem("adminToken");
-
-  const role =
-    localStorage.getItem("role");
-
-  const sessionId =
-    localStorage.getItem("auth_session_id");
-
-  // Read-only validation.
-  // Never delete authentication credentials here.
-
-  if (
-    !accessToken ||
-    !refreshToken ||
-    !sessionId ||
-    !["user", "admin"].includes(role)
-  ) {
-    return null;
-  }
-
-  if (
-    !validateTokenPair(
-      accessToken,
-      refreshToken
-    )
-  ) {
-    return null;
-  }
-
-  if (
-    role === "admin" &&
-    adminToken !== accessToken
-  ) {
-    return null;
-  }
-
-  if (
-    role === "user" &&
-    adminToken
-  ) {
-    return null;
-  }
-
-  return {
-    accessToken,
-    refreshToken,
-    role,
-    sessionId,
-  };
-};
-
-// ==========================================
-// IMAGE NORMALIZATION
+// PRODUCT IMAGE NORMALIZATION
 // ==========================================
 
 const toFullImageUrl = (img) => {
-
   if (!img || typeof img !== "string") {
     return "/image.jpeg";
   }
@@ -185,7 +59,6 @@ const toFullImageUrl = (img) => {
       img,
       `${API_BASE.replace(/\/+$/, "")}/`
     ).href;
-
   } catch {
     return "/image.jpeg";
   }
@@ -205,31 +78,177 @@ const normalizeProduct = (product) => ({
 });
 
 // ==========================================
+// VERIFY ACCOUNT WITH BACKEND
+// ==========================================
+
+const verifyAccount = async (
+  type,
+  accessToken,
+  refreshToken
+) => {
+  if (
+    !validateTokenPair(
+      accessToken,
+      refreshToken
+    )
+  ) {
+    throw new Error(
+      "Invalid authentication token pair"
+    );
+  }
+
+  // Use a dedicated request for login verification.
+  // Do not use an existing customer or admin session.
+
+  const response = await fetch(
+    `${API_BASE.replace(/\/+$/, "")}/api/auth/session/`,
+    {
+      method: "GET",
+
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+
+      cache: "no-store",
+
+      credentials: "omit",
+
+      redirect: "error",
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(
+      "Unable to verify account"
+    );
+  }
+
+  const data = await response.json();
+
+  const payload = decodeToken(accessToken);
+
+  const tokenUserId =
+    payload?.user_id ?? payload?.sub;
+
+  if (
+    data.authenticated !== true ||
+    tokenUserId == null ||
+    data.user_id == null ||
+    String(data.user_id) !== String(tokenUserId)
+  ) {
+    throw new Error(
+      "Account identity verification failed"
+    );
+  }
+
+  if (type === "customer") {
+    if (
+      data.role !== "user" ||
+      data.is_staff !== false ||
+      data.is_superuser !== false
+    ) {
+      throw new Error(
+        "This account is not a customer account"
+      );
+    }
+  } else if (type === "admin") {
+    if (
+      data.role !== "admin" ||
+      (
+        data.is_staff !== true &&
+        data.is_superuser !== true
+      )
+    ) {
+      throw new Error(
+        "Administrator access denied"
+      );
+    }
+  } else {
+    throw new Error(
+      "Invalid authentication type"
+    );
+  }
+
+  return data;
+};
+
+// ==========================================
 // CONTEXT PROVIDER
 // ==========================================
 
 const ShopContextProvider = ({ children }) => {
 
   // ========================================
-  // AUTHENTICATION STATE
+  // INDEPENDENT CUSTOMER SESSION
   // ========================================
 
-  const [authSession, setAuthSession] =
-    useState(() => readAuthSession());
+  const [
+    customerSession,
+    setCustomerSession,
+  ] = useState(
+    () => readSession("customer")
+  );
 
-  const isAuth = Boolean(authSession);
+  // ========================================
+  // INDEPENDENT ADMIN SESSION
+  // ========================================
 
-  const token =
-    authSession?.accessToken || null;
+  const [
+    adminSession,
+    setAdminSession,
+  ] = useState(
+    () => readSession("admin")
+  );
+
+  const customerLoginAttempt = useRef(0);
+
+  const adminLoginAttempt = useRef(0);
+
+  // ========================================
+  // CUSTOMER AUTHENTICATION VALUES
+  // ========================================
+
+  const isCustomerAuth =
+    Boolean(customerSession);
+
+  const customerToken =
+    customerSession?.accessToken || null;
+
+  const customerSessionId =
+    customerSession?.sessionId || null;
+
+  // ========================================
+  // ADMIN AUTHENTICATION VALUES
+  // ========================================
+
+  const isAdminAuth =
+    Boolean(adminSession);
+
+  const adminToken =
+    adminSession?.accessToken || null;
+
+  const adminSessionId =
+    adminSession?.sessionId || null;
+
+  // ========================================
+  // CUSTOMER-ONLY COMPATIBILITY VALUES
+  // ========================================
+
+  // These values are for customer pages only.
+  // Never fall back to administrator credentials.
+
+  const isAuth = isCustomerAuth;
+
+  const token = customerToken;
 
   const role =
-    authSession?.role || null;
+    isCustomerAuth ? "user" : null;
 
-  const sessionId =
-    authSession?.sessionId || null;
+  const sessionId = customerSessionId;
 
   // ========================================
-  // DATABASE-BACKED CART
+  // DATABASE-BACKED CUSTOMER CART
   // ========================================
 
   const {
@@ -242,111 +261,84 @@ const ShopContextProvider = ({ children }) => {
     resetCart,
     reloadCart,
   } = usePersistentCart(
-    sessionId,
+    customerSessionId,
     role,
     normalizeProduct
   );
 
   // ========================================
-  // WISHLIST STATE
+  // DATABASE-BACKED WISHLIST
   // ========================================
 
-  const [wishlistState, setWishlistState] =
-    useState({
-      sessionId: null,
-      items: [],
-      loading: false,
-      error: null,
-    });
+  const [
+    wishlistState,
+    setWishlistState,
+  ] = useState(emptyWishlist);
 
-  const wishlistRequests = useRef(new Set());
+  const wishlistRequests = useRef(
+    new Set()
+  );
+
+  const [
+    wishlistReloadKey,
+    setWishlistReloadKey,
+  ] = useState(0);
 
   const wishlistItems =
-    role === "user" &&
-    sessionId &&
-    wishlistState.sessionId === sessionId
+    isCustomerAuth &&
+    wishlistState.sessionId === customerSessionId
       ? wishlistState.items
       : [];
 
   const wishlistLoading = Boolean(
-    role === "user" &&
-    sessionId &&
+    isCustomerAuth &&
     (
-      wishlistState.sessionId !== sessionId ||
+      wishlistState.sessionId !== customerSessionId ||
       wishlistState.loading
     )
   );
 
   const wishlistError =
-    wishlistState.sessionId === sessionId
+    isCustomerAuth &&
+    wishlistState.sessionId === customerSessionId
       ? wishlistState.error
       : null;
 
+  const reloadWishlist = () => {
+    setWishlistReloadKey(
+      (previous) => previous + 1
+    );
+  };
+
   // ========================================
-  // RESTORE AND SYNCHRONIZE SESSION
+  // SYNCHRONIZE INDEPENDENT SESSIONS
   // ========================================
 
   useEffect(() => {
 
-    let syncTimer = null;
+    const synchronizeSessions = () => {
+      setCustomerSession(
+        readSession("customer")
+      );
 
-    const restoreSession = () => {
-
-      const session = readAuthSession();
-
-      // Never delete localStorage here.
-
-      setAuthSession(session);
-
+      setAdminSession(
+        readSession("admin")
+      );
     };
-
-    restoreSession();
-
-    // CROSS-TAB SYNCHRONIZATION
 
     const handleStorageChange = (event) => {
-
       if (
-        event.storageArea !== localStorage
+        event.storageArea !== localStorage ||
+        !isAuthStorageKey(event.key)
       ) {
         return;
       }
 
-      if (
-        event.key !== null &&
-        !AUTH_KEYS.includes(event.key)
-      ) {
-        return;
-      }
-
-      if (syncTimer !== null) {
-        window.clearTimeout(syncTimer);
-      }
-
-      syncTimer = window.setTimeout(() => {
-
-        restoreSession();
-
-        syncTimer = null;
-
-      }, 100);
-
+      synchronizeSessions();
     };
 
-    // CURRENT-TAB SYNCHRONIZATION
-
     const handleAuthChange = () => {
-
-      if (syncTimer !== null) {
-
-        window.clearTimeout(syncTimer);
-
-        syncTimer = null;
-
-      }
-
-      restoreSession();
-
+      synchronizeSessions();
     };
 
     window.addEventListener(
@@ -355,55 +347,246 @@ const ShopContextProvider = ({ children }) => {
     );
 
     window.addEventListener(
-      "auth:changed",
+      AUTH_EVENT,
       handleAuthChange
     );
 
+    synchronizeSessions();
+
     return () => {
-
-      if (syncTimer !== null) {
-        window.clearTimeout(syncTimer);
-      }
-
       window.removeEventListener(
         "storage",
         handleStorageChange
       );
 
       window.removeEventListener(
-        "auth:changed",
+        AUTH_EVENT,
         handleAuthChange
       );
-
     };
 
   }, []);
 
   // ========================================
-  // LOAD WISHLIST FROM DATABASE
+  // CUSTOMER LOGIN
+  // ========================================
+
+  const customerLogin = async (
+    accessToken,
+    refreshToken
+  ) => {
+
+    const attempt =
+      ++customerLoginAttempt.current;
+
+    const previousSessionId =
+      readSession("customer")?.sessionId || null;
+
+    try {
+
+      await verifyAccount(
+        "customer",
+        accessToken,
+        refreshToken
+      );
+
+      if (
+        attempt !== customerLoginAttempt.current ||
+        (
+          readSession("customer")?.sessionId || null
+        ) !== previousSessionId
+      ) {
+        return false;
+      }
+
+      const session = saveSession(
+        "customer",
+        accessToken,
+        refreshToken
+      );
+
+      // Clear displayed customer data only.
+      // Never delete database cart or wishlist.
+
+      resetCart();
+
+      setWishlistState(
+        emptyWishlist()
+      );
+
+      localStorage.removeItem("cartItems");
+
+      localStorage.removeItem("wishlistItems");
+
+      setCustomerSession(session);
+
+      return true;
+
+    } catch (error) {
+
+      if (
+        attempt === customerLoginAttempt.current
+      ) {
+        toast.error(
+          error.message ||
+          "Unable to establish customer session"
+        );
+      }
+
+      return false;
+
+    }
+
+  };
+
+  // ========================================
+  // ADMINISTRATOR LOGIN
+  // ========================================
+
+  const adminLogin = async (
+    accessToken,
+    refreshToken
+  ) => {
+
+    const attempt =
+      ++adminLoginAttempt.current;
+
+    const previousSessionId =
+      readSession("admin")?.sessionId || null;
+
+    try {
+
+      await verifyAccount(
+        "admin",
+        accessToken,
+        refreshToken
+      );
+
+      if (
+        attempt !== adminLoginAttempt.current ||
+        (
+          readSession("admin")?.sessionId || null
+        ) !== previousSessionId
+      ) {
+        return false;
+      }
+
+      const session = saveSession(
+        "admin",
+        accessToken,
+        refreshToken
+      );
+
+      setAdminSession(session);
+
+      // Customer authentication remains unchanged.
+      // Customer cart and wishlist remain unchanged.
+
+      return true;
+
+    } catch (error) {
+
+      if (
+        attempt === adminLoginAttempt.current
+      ) {
+        toast.error(
+          error.message ||
+          "Unable to establish administrator session"
+        );
+      }
+
+      return false;
+
+    }
+
+  };
+
+  // ========================================
+  // CUSTOMER LOGOUT
+  // ========================================
+
+  const customerLogout = () => {
+
+    customerLoginAttempt.current += 1;
+
+    clearSession("customer");
+
+    setCustomerSession(null);
+
+    resetCart();
+
+    setWishlistState(
+      emptyWishlist()
+    );
+
+    localStorage.removeItem("cartItems");
+
+    localStorage.removeItem("wishlistItems");
+
+    // Never clear or activate admin session.
+
+  };
+
+  // ========================================
+  // ADMINISTRATOR LOGOUT
+  // ========================================
+
+  const adminLogout = () => {
+
+    adminLoginAttempt.current += 1;
+
+    clearSession("admin");
+
+    setAdminSession(null);
+
+    // Never clear customer session.
+    // Never clear customer cart or wishlist.
+
+  };
+
+  // ========================================
+  // CUSTOMER COMPATIBILITY FUNCTIONS
+  // ========================================
+
+  const login = async (
+    accessToken,
+    refreshToken,
+    userRole = "user"
+  ) => {
+
+    if (userRole !== "user") {
+      toast.error(
+        "Use the administrator login page"
+      );
+
+      return false;
+    }
+
+    return customerLogin(
+      accessToken,
+      refreshToken
+    );
+
+  };
+
+  const logout = customerLogout;
+
+  // ========================================
+  // LOAD CUSTOMER WISHLIST
   // ========================================
 
   useEffect(() => {
 
     let active = true;
 
-    const controller = new AbortController();
+    const controller =
+      new AbortController();
 
-    // Remove obsolete browser-only wishlist data.
+    if (!customerSessionId) {
 
-    localStorage.removeItem("wishlistItems");
-
-    if (
-      !sessionId ||
-      role !== "user"
-    ) {
-
-      setWishlistState({
-        sessionId: null,
-        items: [],
-        loading: false,
-        error: null,
-      });
+      setWishlistState(
+        emptyWishlist()
+      );
 
       return () => {
         active = false;
@@ -413,7 +596,7 @@ const ShopContextProvider = ({ children }) => {
     }
 
     setWishlistState({
-      sessionId,
+      sessionId: customerSessionId,
       items: [],
       loading: true,
       error: null,
@@ -423,24 +606,32 @@ const ShopContextProvider = ({ children }) => {
 
       try {
 
-        const response = await axiosInstance.get(
-          "/api/auth/wishlist/",
-          {
-            signal: controller.signal,
-          }
-        );
+        const response =
+          await customerAxios.get(
+            "/api/auth/wishlist/",
+            {
+              signal: controller.signal,
+
+              _authSessionId:
+                customerSessionId,
+            }
+          );
 
         if (
           !active ||
-          localStorage.getItem("auth_session_id") !==
-            sessionId
+          !isCurrentSession(
+            "customer",
+            customerSessionId
+          )
         ) {
           return;
         }
 
         if (
           response.data?.success !== true ||
-          !Array.isArray(response.data?.wishlist)
+          !Array.isArray(
+            response.data?.wishlist
+          )
         ) {
           throw new Error(
             "Invalid wishlist response"
@@ -448,13 +639,15 @@ const ShopContextProvider = ({ children }) => {
         }
 
         setWishlistState({
-          sessionId,
+          sessionId: customerSessionId,
 
-          items: response.data.wishlist.map(
-            normalizeProduct
-          ),
+          items:
+            response.data.wishlist.map(
+              normalizeProduct
+            ),
 
           loading: false,
+
           error: null,
         });
 
@@ -463,14 +656,16 @@ const ShopContextProvider = ({ children }) => {
         if (
           !active ||
           controller.signal.aborted ||
-          localStorage.getItem("auth_session_id") !==
-            sessionId
+          !isCurrentSession(
+            "customer",
+            customerSessionId
+          )
         ) {
           return;
         }
 
         setWishlistState({
-          sessionId,
+          sessionId: customerSessionId,
           items: [],
           loading: false,
           error: "Unable to load wishlist",
@@ -478,7 +673,9 @@ const ShopContextProvider = ({ children }) => {
 
         toast.error(
           "Unable to load wishlist",
-          { id: "wishlist-load-error" }
+          {
+            id: "wishlist-load-error",
+          }
         );
 
       }
@@ -495,276 +692,35 @@ const ShopContextProvider = ({ children }) => {
 
     };
 
-  }, [sessionId, role]);
+  }, [
+    customerSessionId,
+    wishlistReloadKey,
+  ]);
 
   // ========================================
-  // CENTRALIZED LOGIN
-  // ========================================
-
-  const login = (
-    accessToken,
-    refreshToken,
-    userRole
-  ) => {
-
-    // Validate before clearing existing credentials.
-
-    if (
-      typeof accessToken !== "string" ||
-      !accessToken.trim() ||
-      typeof refreshToken !== "string" ||
-      !refreshToken.trim() ||
-      typeof userRole !== "string"
-    ) {
-
-      toast.error(
-        "Invalid login session. Please login again."
-      );
-
-      return false;
-
-    }
-
-    const normalizedRole =
-      userRole.trim().toLowerCase();
-
-    if (
-      !["user", "admin"].includes(normalizedRole)
-    ) {
-
-      toast.error("Invalid account role.");
-
-      return false;
-
-    }
-
-    if (
-      !validateTokenPair(
-        accessToken,
-        refreshToken
-      )
-    ) {
-
-      toast.error(
-        "Authentication token mismatch. Please login again."
-      );
-
-      return false;
-
-    }
-
-    const newSessionId = createSessionId();
-
-    const previousSession = readAuthSession();
-
-    const previousUser = decodeToken(
-      previousSession?.accessToken
-    );
-
-    const nextUser = decodeToken(accessToken);
-
-    const previousUserId =
-      previousUser?.user_id ?? previousUser?.sub;
-
-    const nextUserId =
-      nextUser?.user_id ?? nextUser?.sub;
-
-    // CLEAR OLD AUTHENTICATION
-
-    clearAuthStorage();
-
-    // Reset wishlist when establishing a new session.
-
-    setWishlistState({
-      sessionId: null,
-      items: [],
-      loading: false,
-      error: null,
-    });
-
-    localStorage.removeItem("wishlistItems");
-
-    // Prevent cart data from carrying over
-    // between known accounts.
-
-    if (
-      previousSession &&
-      (
-        String(previousUserId) !==
-          String(nextUserId) ||
-        previousSession.role !== normalizedRole
-      )
-    ) {
-
-      resetCart();
-
-      localStorage.removeItem("cartItems");
-
-    }
-
-    // SAVE NEW AUTHENTICATION
-
-    try {
-
-      localStorage.setItem(
-        "access_token",
-        accessToken
-      );
-
-      localStorage.setItem(
-        "refresh_token",
-        refreshToken
-      );
-
-      localStorage.setItem(
-        "role",
-        normalizedRole
-      );
-
-      if (normalizedRole === "admin") {
-
-        localStorage.setItem(
-          "adminToken",
-          accessToken
-        );
-
-      } else {
-
-        localStorage.removeItem("adminToken");
-
-      }
-
-      // Save session ID last.
-
-      localStorage.setItem(
-        "auth_session_id",
-        newSessionId
-      );
-
-      const session = readAuthSession();
-
-      if (
-        !session ||
-        session.sessionId !== newSessionId
-      ) {
-
-        setAuthSession(null);
-
-        window.dispatchEvent(
-          new Event("auth:changed")
-        );
-
-        toast.error(
-          "Unable to establish login session."
-        );
-
-        return false;
-
-      }
-
-      setAuthSession(session);
-
-      window.dispatchEvent(
-        new Event("auth:changed")
-      );
-
-      return true;
-
-    } catch {
-
-      if (
-        localStorage.getItem("auth_session_id") ===
-        newSessionId
-      ) {
-        clearAuthStorage();
-      }
-
-      setAuthSession(null);
-
-      window.dispatchEvent(
-        new Event("auth:changed")
-      );
-
-      toast.error(
-        "Unable to save authentication session."
-      );
-
-      return false;
-
-    }
-
-  };
-
-  // ========================================
-  // LOGOUT
-  // ========================================
-
-  const logout = () => {
-
-    clearAuthStorage();
-
-    // Remove obsolete browser-only data.
-
-    localStorage.removeItem("cartItems");
-    localStorage.removeItem("wishlistItems");
-
-    // Clear the displayed authentication state.
-
-    setAuthSession(null);
-
-    // Clear displayed cart only.
-    // Database cart records are not deleted.
-
-    resetCart();
-
-    // Clear displayed wishlist only.
-    // Database wishlist records are not deleted.
-
-    setWishlistState({
-      sessionId: null,
-      items: [],
-      loading: false,
-      error: null,
-    });
-
-    window.dispatchEvent(
-      new Event("auth:changed")
-    );
-
-  };
-
-  // ========================================
-  // CART OPERATIONS
-  // ========================================
-
-  // addToCart, removeFromCart and
-  // updateCartQuantity are provided by
-  // usePersistentCart.
-  //
-  // Do not declare those functions again here.
-
-  // ========================================
-  // ADD TO WISHLIST
+  // ADD PRODUCT TO CUSTOMER WISHLIST
   // ========================================
 
   const addToWishlist = async (product) => {
 
-    const session = readAuthSession();
+    const session =
+      readSession("customer");
 
     if (
       !session ||
-      session.role !== "user"
+      session.sessionId !== customerSessionId
     ) {
 
       toast.error(
-        "Please login as a customer to add items to wishlist"
+        "Please login as a customer"
       );
 
       return false;
 
     }
 
-    const productId = Number(product?.id);
+    const productId =
+      Number(product?.id);
 
     if (
       !Number.isSafeInteger(productId) ||
@@ -779,64 +735,81 @@ const ShopContextProvider = ({ children }) => {
 
     if (
       wishlistLoading ||
-      wishlistState.sessionId !== session.sessionId
+      wishlistError ||
+      wishlistState.sessionId !==
+        session.sessionId
     ) {
 
-      toast(
-        "Wishlist is loading. Please wait."
+      toast.error(
+        "Wishlist unavailable. Please try again."
       );
 
       return false;
 
     }
 
-    const currentSessionId = session.sessionId;
+    const currentSessionId =
+      session.sessionId;
 
     const requestKey =
       `${currentSessionId}:${productId}`;
 
-    // Prevent simultaneous operations
-    // on the same wishlist product.
-
-    if (wishlistRequests.current.has(requestKey)) {
+    if (
+      wishlistRequests.current.has(
+        requestKey
+      )
+    ) {
       return false;
     }
 
-    wishlistRequests.current.add(requestKey);
+    wishlistRequests.current.add(
+      requestKey
+    );
 
     try {
 
-      const response = await axiosInstance.post(
-        "/api/auth/wishlist/",
-        {
-          product_id: productId,
-        }
-      );
+      const response =
+        await customerAxios.post(
+          "/api/auth/wishlist/",
+          {
+            product_id: productId,
+          },
+          {
+            _authSessionId:
+              currentSessionId,
+          }
+        );
 
       if (
-        localStorage.getItem("auth_session_id") !==
+        !isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
         return false;
       }
 
       if (
         response.data?.success !== true ||
-        !response.data?.product
+        !response.data?.product ||
+        String(response.data.product.id) !==
+          String(productId)
       ) {
         throw new Error(
           "Invalid wishlist response"
         );
       }
 
-      const normalized = normalizeProduct(
-        response.data.product
-      );
+      const normalized =
+        normalizeProduct(
+          response.data.product
+        );
 
       setWishlistState((previous) => {
 
         if (
-          previous.sessionId !== currentSessionId
+          previous.sessionId !==
+            currentSessionId
         ) {
           return previous;
         }
@@ -846,17 +819,20 @@ const ShopContextProvider = ({ children }) => {
 
           items: [
             normalized,
+
             ...previous.items.filter(
               (item) =>
                 String(item.id) !==
-                String(normalized.id)
+                String(productId)
             ),
           ],
         };
 
       });
 
-      if (response.data.created === true) {
+      if (
+        response.data.created === true
+      ) {
 
         toast.success(
           "Added to Wishlist ❤️",
@@ -878,14 +854,17 @@ const ShopContextProvider = ({ children }) => {
 
       return false;
 
-    } catch {
+    } catch (error) {
 
       if (
-        localStorage.getItem("auth_session_id") ===
+        isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
 
         toast.error(
+          error.response?.data?.message ||
           "Unable to save item to wishlist"
         );
 
@@ -904,16 +883,17 @@ const ShopContextProvider = ({ children }) => {
   };
 
   // ========================================
-  // REMOVE FROM WISHLIST
+  // REMOVE PRODUCT FROM CUSTOMER WISHLIST
   // ========================================
 
   const removeFromWishlist = async (id) => {
 
-    const session = readAuthSession();
+    const session =
+      readSession("customer");
 
     if (
       !session ||
-      session.role !== "user"
+      session.sessionId !== customerSessionId
     ) {
 
       toast.error(
@@ -935,36 +915,54 @@ const ShopContextProvider = ({ children }) => {
 
     if (
       wishlistLoading ||
-      wishlistState.sessionId !== session.sessionId
+      wishlistError ||
+      wishlistState.sessionId !==
+        session.sessionId
     ) {
       return false;
     }
 
-    const currentSessionId = session.sessionId;
+    const currentSessionId =
+      session.sessionId;
 
     const requestKey =
       `${currentSessionId}:${productId}`;
 
-    if (wishlistRequests.current.has(requestKey)) {
+    if (
+      wishlistRequests.current.has(
+        requestKey
+      )
+    ) {
       return false;
     }
 
-    wishlistRequests.current.add(requestKey);
+    wishlistRequests.current.add(
+      requestKey
+    );
 
     try {
 
-      const response = await axiosInstance.delete(
-        `/api/auth/wishlist/${productId}/`
-      );
+      const response =
+        await customerAxios.delete(
+          `/api/auth/wishlist/${productId}/`,
+          {
+            _authSessionId:
+              currentSessionId,
+          }
+        );
 
       if (
-        localStorage.getItem("auth_session_id") !==
+        !isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
         return false;
       }
 
-      if (response.data?.success !== true) {
+      if (
+        response.data?.success !== true
+      ) {
         throw new Error(
           "Unable to remove wishlist item"
         );
@@ -973,7 +971,8 @@ const ShopContextProvider = ({ children }) => {
       setWishlistState((previous) => {
 
         if (
-          previous.sessionId !== currentSessionId
+          previous.sessionId !==
+            currentSessionId
         ) {
           return previous;
         }
@@ -983,7 +982,8 @@ const ShopContextProvider = ({ children }) => {
 
           items: previous.items.filter(
             (item) =>
-              String(item.id) !== String(productId)
+              String(item.id) !==
+              String(productId)
           ),
         };
 
@@ -1001,8 +1001,10 @@ const ShopContextProvider = ({ children }) => {
     } catch {
 
       if (
-        localStorage.getItem("auth_session_id") ===
+        isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
 
         toast.error(
@@ -1032,11 +1034,30 @@ const ShopContextProvider = ({ children }) => {
     <ShopContext.Provider
       value={{
 
-        // AUTHENTICATION
+        // CUSTOMER AUTHENTICATION
+
+        customerSession,
+        customerSessionId,
+        customerToken,
+        isCustomerAuth,
+        customerLogin,
+        customerLogout,
+
+        // ADMIN AUTHENTICATION
+
+        adminSession,
+        adminSessionId,
+        adminToken,
+        isAdminAuth,
+        adminLogin,
+        adminLogout,
+
+        // CUSTOMER-ONLY COMPATIBILITY
 
         isAuth,
         token,
         role,
+        sessionId,
         login,
         logout,
 
@@ -1057,6 +1078,7 @@ const ShopContextProvider = ({ children }) => {
         wishlistError,
         addToWishlist,
         removeFromWishlist,
+        reloadWishlist,
 
       }}
     >
