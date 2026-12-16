@@ -22,7 +22,11 @@ from rest_framework.permissions import (
 )
 from rest_framework import status, viewsets
 from rest_framework.throttling import ScopedRateThrottle
-
+from .permissions import (
+    IsCustomer,
+    IsAdministrator,
+    IsCustomerOrAdministrator,
+)
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
@@ -268,17 +272,33 @@ class ContactSupportView(APIView):
 # CUSTOMER ADDRESS
 # ==================================================
 
+
 class UserAddressView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsCustomer]
 
-    def get(self, request):
+    def get(self, request, pk=None):
 
         addresses = UserAddress.objects.filter(
             user=request.user
         )
+
+        if pk is not None:
+
+            address = addresses.filter(pk=pk).first()
+
+            if address is None:
+
+                return Response({
+                    "success": False,
+                    "message": "Address not found."
+                }, status=404)
+
+            return Response(
+                UserAddressSerializer(address).data
+            )
 
         serializer = UserAddressSerializer(
             addresses,
@@ -287,7 +307,14 @@ class UserAddressView(APIView):
 
         return Response(serializer.data)
 
-    def post(self, request):
+    def post(self, request, pk=None):
+
+        if pk is not None:
+
+            return Response({
+                "success": False,
+                "message": "Use the address collection endpoint."
+            }, status=405)
 
         serializer = UserAddressSerializer(
             data=request.data
@@ -308,38 +335,45 @@ class UserAddressView(APIView):
             status=400
         )
 
-    def delete(self, request, pk):
+    def delete(self, request, pk=None):
 
-        try:
-
-            address = UserAddress.objects.get(
-                id=pk,
-                user=request.user
-            )
-
-            address.delete()
-
-            return Response({
-                "success": True
-            })
-
-        except UserAddress.DoesNotExist:
+        if pk is None:
 
             return Response({
                 "success": False,
-                "message": "Address not found"
+                "message": "Address ID required."
+            }, status=400)
+
+        address = UserAddress.objects.filter(
+            pk=pk,
+            user=request.user
+        ).first()
+
+        if address is None:
+
+            return Response({
+                "success": False,
+                "message": "Address not found."
             }, status=404)
+
+        address.delete()
+
+        return Response({
+            "success": True
+        })
+
 
 
 # ==================================================
 # CUSTOMER PROFILE
 # ==================================================
 
+
 class UserProfileView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsCustomer]
 
     def get(self, request):
 
@@ -347,9 +381,17 @@ class UserProfileView(APIView):
             user=request.user
         )
 
-        serializer = UserProfileSerializer(profile)
+        serializer = UserProfileSerializer(
+            profile
+        )
 
-        return Response(serializer.data)
+        response = Response(
+            serializer.data
+        )
+
+        response["Cache-Control"] = "private, no-store"
+
+        return response
 
     def post(self, request):
 
@@ -365,11 +407,17 @@ class UserProfileView(APIView):
 
         if serializer.is_valid():
 
-            serializer.save(user=request.user)
+            serializer.save(
+                user=request.user
+            )
 
-            return Response({
+            response = Response({
                 "success": True
             })
+
+            response["Cache-Control"] = "private, no-store"
+
+            return response
 
         return Response(
             serializer.errors,
@@ -767,28 +815,24 @@ class AdminLogin(APIView):
 # VERIFY CURRENT AUTHENTICATED SESSION
 # ==================================================
 
+
 class SessionVerificationView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [
+        IsCustomerOrAdministrator
+    ]
 
     def get(self, request):
 
         user = request.user
 
-        if not user.is_active:
-
-            return Response({
-                "authenticated": False,
-                "message": "Account is inactive."
-            }, status=403)
-
         response = Response({
 
             "authenticated": True,
 
-            "user_id": user.id,
+            "user_id": user.pk,
 
             "username": user.username,
 
@@ -806,9 +850,14 @@ class SessionVerificationView(APIView):
 
         }, status=200)
 
-        response["Cache-Control"] = "private, no-store"
+        response["Cache-Control"] = (
+            "private, no-store, max-age=0"
+        )
+
+        response["Pragma"] = "no-cache"
 
         return response
+
 
 
 # ==================================================
@@ -819,7 +868,7 @@ class AdminCustomerListView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
 
@@ -886,19 +935,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     serializer_class = ProductSerializer
 
-    authentication_classes = [JWTAuthentication]
+    authentication_classes = [
+        JWTAuthentication
+    ]
 
-    def get_permissions(self):
-
-        if self.request.method in (
-            "GET",
-            "HEAD",
-            "OPTIONS"
-        ):
-
-            return [AllowAny()]
-
-        return [IsAdminUser()]
+    permission_classes = [
+        IsAdministrator
+    ]
 
 
 # ==================================================
@@ -909,7 +952,7 @@ class DeleteCustomerView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdministrator]
 
     def delete(self, request, pk):
 
@@ -962,7 +1005,7 @@ class AdminDashboardStats(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
 
@@ -1007,7 +1050,7 @@ class AdminCorporateEnquiryListView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdministrator]
 
     def get(self, request):
 
@@ -1054,7 +1097,7 @@ class AdminCorporateEnquiryDetailView(APIView):
 
     authentication_classes = [JWTAuthentication]
 
-    permission_classes = [IsAdminUser]
+    permission_classes = [IsAdministrator]
 
     def patch(self, request, pk):
 
