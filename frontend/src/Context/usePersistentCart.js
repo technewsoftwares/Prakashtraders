@@ -5,8 +5,14 @@ import {
   useState,
 } from "react";
 
-import axiosInstance from "../axiosInstance";
 import toast from "react-hot-toast";
+
+import { customerAxios } from "../auth/apiClients";
+
+import {
+  readSession,
+  isCurrentSession,
+} from "../auth/sessionStorage";
 
 const emptyState = () => ({
   sessionId: null,
@@ -48,12 +54,13 @@ const usePersistentCart = (
   );
 
   const cartError =
+    isCustomer &&
     state.sessionId === sessionId
       ? state.error
       : null;
 
   const reloadCart = () => {
-    setReloadKey((previous) => previous + 1);
+    setReloadKey(previous => previous + 1);
   };
 
   const resetCart = () => {
@@ -61,7 +68,7 @@ const usePersistentCart = (
   };
 
   // ========================================
-  // LOAD SAVED CUSTOMER CART
+  // LOAD CUSTOMER CART
   // ========================================
 
   useEffect(() => {
@@ -69,8 +76,6 @@ const usePersistentCart = (
     let active = true;
 
     const controller = new AbortController();
-
-    localStorage.removeItem("cartItems");
 
     if (!isCustomer) {
 
@@ -94,17 +99,17 @@ const usePersistentCart = (
 
       try {
 
-        const response = await axiosInstance.get(
+        const response = await customerAxios.get(
           "/api/auth/cart/",
           {
             signal: controller.signal,
+            _authSessionId: sessionId,
           }
         );
 
         if (
           !active ||
-          localStorage.getItem("auth_session_id") !==
-            sessionId
+          !isCurrentSession("customer", sessionId)
         ) {
           return;
         }
@@ -132,8 +137,7 @@ const usePersistentCart = (
         if (
           !active ||
           controller.signal.aborted ||
-          localStorage.getItem("auth_session_id") !==
-            sessionId
+          !isCurrentSession("customer", sessionId)
         ) {
           return;
         }
@@ -157,8 +161,10 @@ const usePersistentCart = (
     loadCart();
 
     return () => {
+
       active = false;
       controller.abort();
+
     };
 
   }, [
@@ -178,15 +184,14 @@ const usePersistentCart = (
     quantity = 1
   ) => {
 
-    const currentSessionId =
-      localStorage.getItem("auth_session_id");
+    const currentSession =
+      readSession("customer");
 
-    const currentRole =
-      localStorage.getItem("role");
+    const currentSessionId =
+      currentSession?.sessionId;
 
     if (
       !isCustomer ||
-      currentRole !== "user" ||
       !currentSessionId ||
       currentSessionId !== sessionId
     ) {
@@ -227,7 +232,7 @@ const usePersistentCart = (
     }
 
     const requestKey =
-      `${sessionId}:${productId}`;
+      `${currentSessionId}:${productId}`;
 
     if (requests.current.has(requestKey)) {
       return false;
@@ -235,33 +240,46 @@ const usePersistentCart = (
 
     requests.current.add(requestKey);
 
+    const config = {
+      _authSessionId: currentSessionId,
+    };
+
     try {
 
       let response;
 
+      // ADD PRODUCT
+
       if (method === "POST") {
 
-        response = await axiosInstance.post(
+        response = await customerAxios.post(
           "/api/auth/cart/",
           {
             product_id: productId,
             quantity,
-          }
+          },
+          config
         );
+
+      // UPDATE PRODUCT QUANTITY
 
       } else if (method === "PATCH") {
 
-        response = await axiosInstance.patch(
+        response = await customerAxios.patch(
           `/api/auth/cart/${productId}/`,
           {
             quantity,
-          }
+          },
+          config
         );
+
+      // REMOVE PRODUCT
 
       } else if (method === "DELETE") {
 
-        response = await axiosInstance.delete(
-          `/api/auth/cart/${productId}/`
+        response = await customerAxios.delete(
+          `/api/auth/cart/${productId}/`,
+          config
         );
 
       } else {
@@ -270,9 +288,13 @@ const usePersistentCart = (
 
       }
 
+      // IGNORE RESPONSES FROM OLD SESSIONS
+
       if (
-        localStorage.getItem("auth_session_id") !==
+        !isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
         return false;
       }
@@ -285,11 +307,13 @@ const usePersistentCart = (
 
       }
 
-      // REMOVE PRODUCT
+      // ====================================
+      // REMOVE PRODUCT FROM DISPLAY
+      // ====================================
 
       if (method === "DELETE") {
 
-        setState((previous) => {
+        setState(previous => {
 
           if (
             previous.sessionId !== currentSessionId
@@ -301,7 +325,7 @@ const usePersistentCart = (
             ...previous,
 
             items: previous.items.filter(
-              (item) =>
+              item =>
                 String(item.id) !==
                 String(productId)
             ),
@@ -318,7 +342,9 @@ const usePersistentCart = (
 
       }
 
+      // ====================================
       // ADD OR UPDATE PRODUCT
+      // ====================================
 
       const product = response.data?.product;
 
@@ -336,7 +362,7 @@ const usePersistentCart = (
       const normalized =
         normalizeProduct(product);
 
-      setState((previous) => {
+      setState(previous => {
 
         if (
           previous.sessionId !== currentSessionId
@@ -345,7 +371,7 @@ const usePersistentCart = (
         }
 
         const exists = previous.items.some(
-          (item) =>
+          item =>
             String(item.id) ===
             String(productId)
         );
@@ -356,7 +382,7 @@ const usePersistentCart = (
           items: exists
 
             ? previous.items.map(
-                (item) =>
+                item =>
                   String(item.id) ===
                   String(productId)
                     ? normalized
@@ -396,13 +422,20 @@ const usePersistentCart = (
     } catch (error) {
 
       if (
-        localStorage.getItem("auth_session_id") ===
+        isCurrentSession(
+          "customer",
           currentSessionId
+        )
       ) {
 
-        toast.error(
+        const message =
           error.response?.data?.message ||
-          "Unable to update cart"
+          error.response?.data?.error;
+
+        toast.error(
+          typeof message === "string"
+            ? message
+            : "Unable to update cart"
         );
 
       }
@@ -421,7 +454,7 @@ const usePersistentCart = (
   // ADD TO CART
   // ========================================
 
-  const addToCart = async (product) => {
+  const addToCart = async product => {
 
     return performOperation(
       "POST",
@@ -435,7 +468,7 @@ const usePersistentCart = (
   // REMOVE FROM CART
   // ========================================
 
-  const removeFromCart = async (id) => {
+  const removeFromCart = async id => {
 
     return performOperation(
       "DELETE",
@@ -445,7 +478,7 @@ const usePersistentCart = (
   };
 
   // ========================================
-  // UPDATE QUANTITY
+  // UPDATE CART QUANTITY
   // ========================================
 
   const updateCartQuantity = async (
