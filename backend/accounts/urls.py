@@ -1,7 +1,7 @@
+
 from django.urls import path, include
 
 from rest_framework.routers import DefaultRouter
-
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views import (
@@ -20,6 +20,11 @@ from .views import (
     SessionVerificationView,
 )
 
+from .wishlist_views import (
+    WishlistView,
+    WishlistDetailView,
+)
+
 
 router = DefaultRouter()
 
@@ -32,9 +37,7 @@ router.register(
 
 urlpatterns = [
 
-    # ==========================================
     # CUSTOMER AUTHENTICATION
-    # ==========================================
 
     path(
         "send-otp/",
@@ -48,9 +51,7 @@ urlpatterns = [
         name="verify-otp"
     ),
 
-    # ==========================================
     # ADMIN AUTHENTICATION
-    # ==========================================
 
     path(
         "admin-login/",
@@ -58,9 +59,7 @@ urlpatterns = [
         name="admin-login"
     ),
 
-    # ==========================================
     # JWT TOKEN REFRESH
-    # ==========================================
 
     path(
         "token/refresh/",
@@ -68,9 +67,7 @@ urlpatterns = [
         name="token-refresh"
     ),
 
-    # ==========================================
     # SESSION VERIFICATION
-    # ==========================================
 
     path(
         "session/",
@@ -78,9 +75,7 @@ urlpatterns = [
         name="session-verification"
     ),
 
-    # ==========================================
     # CUSTOMER PROFILE
-    # ==========================================
 
     path(
         "profile/",
@@ -88,9 +83,7 @@ urlpatterns = [
         name="user-profile"
     ),
 
-    # ==========================================
     # CUSTOMER ADDRESSES
-    # ==========================================
 
     path(
         "addresses/",
@@ -104,9 +97,21 @@ urlpatterns = [
         name="user-address-detail"
     ),
 
-    # ==========================================
+    # CUSTOMER WISHLIST
+
+    path(
+        "wishlist/",
+        WishlistView.as_view(),
+        name="customer-wishlist"
+    ),
+
+    path(
+        "wishlist/<int:product_id>/",
+        WishlistDetailView.as_view(),
+        name="customer-wishlist-detail"
+    ),
+
     # ADMIN CUSTOMER MANAGEMENT
-    # ==========================================
 
     path(
         "admin-customers/",
@@ -120,9 +125,7 @@ urlpatterns = [
         name="delete-customer"
     ),
 
-    # ==========================================
     # ADMIN DASHBOARD
-    # ==========================================
 
     path(
         "admin-dashboard/",
@@ -130,9 +133,7 @@ urlpatterns = [
         name="admin-dashboard"
     ),
 
-    # ==========================================
     # CONTACT SUPPORT
-    # ==========================================
 
     path(
         "contact/",
@@ -140,9 +141,7 @@ urlpatterns = [
         name="contact-support"
     ),
 
-    # ==========================================
     # CORPORATE ENQUIRIES
-    # ==========================================
 
     path(
         "admin-corporate-enquiries/",
@@ -156,9 +155,7 @@ urlpatterns = [
         name="admin-corporate-enquiry-detail"
     ),
 
-    # ==========================================
     # PRODUCT ROUTER
-    # ==========================================
 
     path(
         "",
