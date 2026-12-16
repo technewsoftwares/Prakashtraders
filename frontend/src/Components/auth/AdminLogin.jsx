@@ -1,50 +1,72 @@
 
-import { useState, useContext } from "react";
-import { useNavigate } from "react-router-dom";
-import axios from "axios";
-import { ShopContext } from "../../Context/Context";
-import { motion, AnimatePresence } from "framer-motion";
-import { AiOutlineLoading3Quarters } from "react-icons/ai";
-import { API_BASE } from "../../Config";
+import {
+  useState,
+  useContext,
+  useRef,
+} from "react";
 
-const API = API_BASE;
+import { useNavigate } from "react-router-dom";
+
+import { ShopContext } from "../../Context/Context";
+
+import {
+  motion,
+  AnimatePresence,
+} from "framer-motion";
+
+import {
+  AiOutlineLoading3Quarters,
+} from "react-icons/ai";
+
+import { publicAxios } from "../../auth/apiClients";
+
+import { readSession } from "../../auth/sessionStorage";
 
 const AdminLogin = () => {
 
   // ==========================================
-  // LOGIN STATE
+  // ADMIN LOGIN STATE
   // ==========================================
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [isRedirecting, setIsRedirecting] = useState(false);
 
-  const { login } = useContext(ShopContext);
+  const [
+    isRedirecting,
+    setIsRedirecting,
+  ] = useState(false);
+
+  const requestInProgress = useRef(false);
+
+  const { adminLogin } = useContext(ShopContext);
 
   const navigate = useNavigate();
 
   // ==========================================
-  // ADMIN LOGIN
+  // ADMINISTRATOR LOGIN
   // ==========================================
 
   const handleLogin = async (e) => {
 
     e.preventDefault();
 
-    if (isLoading || isRedirecting) {
+    if (
+      requestInProgress.current ||
+      isLoading ||
+      isRedirecting
+    ) {
       return;
     }
 
     setError("");
 
-    const normalizedUsername =
-      username.trim();
+    const normalizedUsername = username.trim();
 
-    // ==========================================
-    // INPUT VALIDATION
-    // ==========================================
+    // ========================================
+    // VALIDATE CREDENTIALS
+    // ========================================
 
     if (!normalizedUsername || !password) {
 
@@ -53,38 +75,36 @@ const AdminLogin = () => {
       );
 
       return;
-
     }
 
+    requestInProgress.current = true;
     setIsLoading(true);
 
     try {
 
-      // ==========================================
-      // ADMIN AUTHENTICATION API
-      // ==========================================
+      // ======================================
+      // ADMIN LOGIN API
+      // ======================================
 
-      const response = await axios.post(
-        `${API}/api/auth/admin-login/`,
+      const response = await publicAxios.post(
+        "/api/auth/admin-login/",
         {
           username: normalizedUsername,
           password,
-        },
-        {
-          timeout: 30000,
         }
       );
 
       const data = response.data;
 
-      // ==========================================
+      // ======================================
       // VALIDATE SERVER RESPONSE
-      // ==========================================
+      // ======================================
 
       if (
-        data?.success === false ||
-        data?.is_staff === false ||
-        data?.user?.is_staff === false
+        !data ||
+        data.success === false ||
+        data.is_staff === false ||
+        data.user?.is_staff === false
       ) {
 
         setError(
@@ -93,40 +113,14 @@ const AdminLogin = () => {
         );
 
         return;
-
       }
 
-      // ==========================================
-      // VALIDATE JWT TOKENS
-      // ==========================================
-
-      const access =
-        data?.access || data?.token;
-
-      const refresh =
-        data?.refresh;
+      // ======================================
+      // VERIFY ADMINISTRATOR ROLE
+      // ======================================
 
       if (
-        typeof access !== "string" ||
-        !access.trim() ||
-        typeof refresh !== "string" ||
-        !refresh.trim()
-      ) {
-
-        setError(
-          "Valid administrator tokens were not received."
-        );
-
-        return;
-
-      }
-
-      // ==========================================
-      // REJECT EXPLICIT NON-ADMIN ROLE
-      // ==========================================
-
-      if (
-        typeof data?.role === "string" &&
+        typeof data.role === "string" &&
         data.role.toLowerCase() !== "admin"
       ) {
 
@@ -135,24 +129,44 @@ const AdminLogin = () => {
         );
 
         return;
-
       }
 
-      // ==========================================
-      // CENTRALIZED ADMIN SESSION
-      // ==========================================
+      // ======================================
+      // VALIDATE AUTHENTICATION TOKENS
+      // ======================================
 
-      // Context.jsx handles:
-      // 1. Clearing previous customer credentials
-      // 2. Saving new access token
-      // 3. Saving new refresh token
-      // 4. Saving administrator role
-      // 5. Creating unique session ID
+      const accessToken =
+        data.access || data.token;
 
-      const loggedIn = login(
-        access,
-        refresh,
-        "admin"
+      const refreshToken =
+        data.refresh;
+
+      if (
+        typeof accessToken !== "string" ||
+        !accessToken.trim() ||
+        typeof refreshToken !== "string" ||
+        !refreshToken.trim()
+      ) {
+
+        setError(
+          "Valid administrator tokens were not received."
+        );
+
+        return;
+      }
+
+      // ======================================
+      // CREATE INDEPENDENT ADMIN SESSION
+      // ======================================
+
+      // The Context verifies the administrator
+      // identity with Django before saving tokens.
+      //
+      // Customer authentication is not modified.
+
+      const loggedIn = await adminLogin(
+        accessToken,
+        refreshToken
       );
 
       if (loggedIn !== true) {
@@ -162,12 +176,32 @@ const AdminLogin = () => {
         );
 
         return;
-
       }
 
-      // ==========================================
-      // REDIRECT TO ADMIN DASHBOARD
-      // ==========================================
+      // ======================================
+      // CONFIRM ADMINISTRATOR SESSION
+      // ======================================
+
+      const session = readSession("admin");
+
+      if (
+        !session ||
+        session.type !== "admin" ||
+        !session.sessionId ||
+        session.accessToken !== accessToken ||
+        session.refreshToken !== refreshToken
+      ) {
+
+        setError(
+          "Administrator session could not be retained."
+        );
+
+        return;
+      }
+
+      // ======================================
+      // SUCCESSFUL ADMIN LOGIN
+      // ======================================
 
       setPassword("");
 
@@ -181,15 +215,39 @@ const AdminLogin = () => {
 
       setIsRedirecting(false);
 
-      setError(
-        err.response?.data?.error ||
-        err.response?.data?.message ||
-        err.response?.data?.detail ||
-        "Invalid Admin Credentials"
-      );
+      if (err.response?.status === 429) {
+
+        setError(
+          "Too many login attempts. Please try again later."
+        );
+
+      } else if (
+        err.code === "ECONNABORTED" ||
+        err.code === "ERR_NETWORK"
+      ) {
+
+        setError(
+          "Connection failed. Please check your internet connection."
+        );
+
+      } else {
+
+        const message =
+          err.response?.data?.error ||
+          err.response?.data?.message ||
+          err.response?.data?.detail;
+
+        setError(
+          typeof message === "string"
+            ? message
+            : "Invalid administrator credentials."
+        );
+
+      }
 
     } finally {
 
+      requestInProgress.current = false;
       setIsLoading(false);
 
     }
@@ -222,15 +280,11 @@ const AdminLogin = () => {
             />
 
             <h2 className="text-white text-2xl font-bold tracking-widest uppercase">
-
               Preparing Dashboard
-
             </h2>
 
             <p className="text-gray-500 mt-2">
-
               Securing your session...
-
             </p>
 
           </motion.div>
@@ -248,14 +302,10 @@ const AdminLogin = () => {
           Admin{" "}
 
           <span className="text-emerald-500">
-
             Portal
-
           </span>
 
         </h2>
-
-        {/* ADMIN LOGIN FORM */}
 
         <form
           onSubmit={handleLogin}
@@ -300,9 +350,7 @@ const AdminLogin = () => {
               role="alert"
               className="text-red-400 text-sm text-center font-medium"
             >
-
               {error}
-
             </p>
 
           )}
