@@ -123,15 +123,14 @@ const WeekBest = () => {
   };
 
   // Handler for Wishlist
-  const handleAddToWishlist = (e, product) => {
+  const handleAddToWishlist = async (e, product) => {
     e.preventDefault();
     e.stopPropagation();
-
     const itemToAdd = {
       ...product,
       image: getProductImage(product),
     };
-
+    await addToWishlist(itemToAdd);
     const isAdded = addToWishlist(itemToAdd);
 
     if (isAdded) {
