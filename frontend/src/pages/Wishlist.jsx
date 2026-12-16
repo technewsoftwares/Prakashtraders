@@ -5,6 +5,7 @@ import {
   useRef,
 } from "react";
 
+import { readSession, isCurrentSession } from "../auth/sessionStorage";
 import { ShopContext } from "../Context/Context";
 
 import { Link } from "react-router-dom";
@@ -105,7 +106,7 @@ const handleMoveToCart = async (item) => {
   }
 
   const sessionId =
-    localStorage.getItem("auth_session_id");
+    readSession("customer")?.sessionId;
 
   try {
 
@@ -134,7 +135,7 @@ const handleMoveToCart = async (item) => {
 
     if (
       !sessionId ||
-      localStorage.getItem("auth_session_id") !==
+      readSession("customer")?.sessionId !==
         sessionId
     ) {
       return;
@@ -145,7 +146,7 @@ const handleMoveToCart = async (item) => {
     const removed =
       await removeFromWishlist(item.id);
 
-    if (!removed) {
+    if (!removed && isCurrentSession("customer", sessionId)) {
 
       toast(
         "Product is in your cart but could not be removed from wishlist"
