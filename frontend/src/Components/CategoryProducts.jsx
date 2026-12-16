@@ -218,15 +218,16 @@ const CategoryProducts = () => {
   };
 
   // Cart handler
-  const handleAddToCart = (e, product) => {
+  const handleAddToCart = async (e, product) => {
     e.preventDefault();
     e.stopPropagation();
-
     const cartItem = {
       ...product,
-      image: toFullImageUrl(getFirstValidImage(product)),
+      image: toFullImageUrl(
+        getFirstValidImage(product)
+      ),
     };
-
+    await addToCart(cartItem);
     const isAdded = addToCart(cartItem);
 
     if (isAdded) {
