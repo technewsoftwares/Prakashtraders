@@ -36,15 +36,15 @@ const Personalized = ({ products = [] }) => {
     return null;
   }
 
-  const handleAddToWishlist = (e, product) => {
+  const handleAddToWishlist = async (e, product) => {
+
     e.preventDefault();
     e.stopPropagation();
 
-    const isAdded = addToWishlist({
+    await addToWishlist({
       ...product,
       image: getProductImage(product),
     });
-
     toast.success(
       isAdded
         ? "Added to Wishlist ❤️"
