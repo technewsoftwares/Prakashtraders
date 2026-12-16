@@ -85,13 +85,16 @@ const ProductCard = ({ product, addToCart, addToWishlist }) => {
     }
   };
 
-  const handleCartClick = (e) => {
+  const handleCartClick = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     const cartItem = {
       ...product,
-      image: toFullImageUrl(getFirstValidImage(product)),
+      image: toFullImageUrl(
+        getFirstValidImage(product)
+      ),
     };
+    await addToCart(cartItem);
     if (addToCart(cartItem)) {
       toast.success("Added to Cart 🛒", { id: `cart-${product.id}` });
     } else {
