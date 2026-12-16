@@ -78,8 +78,6 @@ const ProductCard = ({ product, addToCart, addToWishlist }) => {
       ),
   };
   await addToWishlist(wishlistItem);
-
-};
     if (addToWishlist(wishlistItem)) {
       toast.success("Added to Wishlist ❤️", { id: `wish-${product.id}` });
     } else {
