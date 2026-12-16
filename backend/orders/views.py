@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 import hmac
 import hashlib
 import base64
@@ -127,7 +128,7 @@ def validate_order_items(request, items):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCustomer])
 def create_order(request):
 
     from .billing_config import billing_status
@@ -501,7 +502,7 @@ def process_successful_payment(order_id, payment_id, amount=None):
 # VERIFY PAYMENT
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCustomer])
 def verify_payment(request):
 
     try:
@@ -589,7 +590,7 @@ def verify_payment(request):
 
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])    
+@permission_classes([IsAdministrator])    
 def admin_orders(request):
     if request.method != "GET":
         return JsonResponse({"error": "GET required"}, status=400)
@@ -781,7 +782,7 @@ def payment_webhook(request):
 
 @api_view(["DELETE"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def delete_order(request, order_id):
     if request.method != "DELETE":
         return JsonResponse({"error": "DELETE required"}, status=400)
@@ -816,7 +817,7 @@ def customer_shipment_data(order):
 
 class UserOrdersView(APIView):
     authentication_classes = [JWTAuthentication]
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsCustomer]
 
     def get(self, request):
 
@@ -850,7 +851,7 @@ class UserOrdersView(APIView):
 
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCustomer])
 def track_order(request, order_id):
     try:
         order = Order.objects.get(
@@ -897,7 +898,7 @@ def track_order(request, order_id):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsAdministrator])
 @db_transaction.atomic
 def update_order_tracking(request, order_id):
     try:
@@ -1043,7 +1044,7 @@ def update_order_tracking(request, order_id):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def test_shiprocket_connection(request):
 
     try:
@@ -1122,7 +1123,7 @@ class ServiceabilityInputSerializer(
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def shiprocket_serviceability(request):
 
     serializer = ServiceabilityInputSerializer(
