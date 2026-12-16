@@ -276,15 +276,13 @@ const AllProducts = () => {
     );
   };
 
-  const handleAddToCart = (event, product) => {
+  const handleAddToCart = async (event, product) => {
     event.preventDefault();
     event.stopPropagation();
-
-    const isAdded = addToCart({
+    await addToCart({
       ...product,
       image: getProductImage(product),
     });
-
     toast.success(
       isAdded
         ? "Added to Cart 🛒"
