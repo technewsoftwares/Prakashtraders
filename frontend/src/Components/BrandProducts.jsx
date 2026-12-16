@@ -68,13 +68,18 @@ const ProductCard = ({ product, addToCart, addToWishlist }) => {
     return () => clearInterval(interval);
   }, [isHovered, productImages.length]);
 
-  const handleWishlistClick = (e) => {
+  const handleWishlistClick = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     const wishlistItem = {
       ...product,
-      image: toFullImageUrl(getFirstValidImage(product)),
-    };
+      image: toFullImageUrl(
+        getFirstValidImage(product)
+      ),
+  };
+  await addToWishlist(wishlistItem);
+
+};
     if (addToWishlist(wishlistItem)) {
       toast.success("Added to Wishlist ❤️", { id: `wish-${product.id}` });
     } else {
