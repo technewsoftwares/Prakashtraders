@@ -1,112 +1,297 @@
-import { useContext, useEffect, useState } from "react";
+
+import {
+  useContext,
+  useEffect,
+  useState,
+} from "react";
+
+import PropTypes from "prop-types";
+
 import { Navigate } from "react-router-dom";
+
 import { ShopContext } from "../Context/Context";
-import axiosInstance from "../axiosInstance";
+
+import { adminAxios } from "../auth/apiClients";
+
+import {
+  readSession,
+  decodeToken,
+  isCurrentSession,
+} from "../auth/sessionStorage";
 
 const AdminProtectedRoute = ({ children }) => {
-  const { isAuth, role, token } = useContext(ShopContext);
 
-  const [verifiedToken, setVerifiedToken] = useState(null);
-  const [error, setError] = useState(null);
+  // ========================================
+  // ADMINISTRATOR AUTHENTICATION ONLY
+  // ========================================
+
+  const {
+    isAdminAuth,
+    adminSessionId,
+    adminToken,
+  } = useContext(ShopContext);
+
+  const [
+    verification,
+    setVerification,
+  ] = useState(null);
+
   const [retry, setRetry] = useState(0);
 
-  const sessionId = localStorage.getItem("auth_session_id");
+  // ========================================
+  // SERVER-SIDE ADMIN VERIFICATION
+  // ========================================
 
   useEffect(() => {
-    let active = true;
 
-    setError(null);
-    setVerifiedToken(null);
-
-    if (!isAuth || role !== "admin" || !sessionId || !token) {
+    if (
+      !isAdminAuth ||
+      !adminSessionId ||
+      !adminToken
+    ) {
       return;
     }
 
+    let active = true;
+
+    const controller = new AbortController();
+
     const verifyAdmin = async () => {
+
       try {
-        const response = await axiosInstance.get(
-          "/api/auth/session/"
+
+        const response = await adminAxios.get(
+          "/api/auth/session/",
+          {
+            signal: controller.signal,
+
+            _authSessionId:
+              adminSessionId,
+          }
         );
 
         if (
           !active ||
-          localStorage.getItem("auth_session_id") !== sessionId
+          !isCurrentSession(
+            "admin",
+            adminSessionId
+          )
         ) {
           return;
         }
 
-        if (
-          response.data.authenticated === true &&
-          response.data.is_staff === true &&
-          response.data.role === "admin"
-        ) {
-          setVerifiedToken(token);
-        } else {
-          setError("denied");
-        }
-      } catch (err) {
-        if (!active) return;
+        const current = readSession("admin");
 
-        const status = err.response?.status;
-
-        setError(
-          status === 401 || status === 403
-            ? "denied"
-            : "network"
+        const payload = decodeToken(
+          current?.accessToken
         );
+
+        const tokenUserId =
+          payload?.user_id ?? payload?.sub;
+
+        const data = response.data;
+
+        const validAdmin =
+
+          data?.authenticated === true &&
+
+          data.role === "admin" &&
+
+          (
+            data.is_staff === true ||
+            data.is_superuser === true
+          ) &&
+
+          tokenUserId != null &&
+
+          data.user_id != null &&
+
+          String(data.user_id) ===
+            String(tokenUserId);
+
+        setVerification({
+
+          sessionId: adminSessionId,
+
+          token: adminToken,
+
+          retry,
+
+          status: validAdmin
+            ? "verified"
+            : "denied",
+
+        });
+
+      } catch (error) {
+
+        if (
+          !active ||
+          controller.signal.aborted ||
+          !isCurrentSession(
+            "admin",
+            adminSessionId
+          )
+        ) {
+          return;
+        }
+
+        const status = error.response?.status;
+
+        setVerification({
+
+          sessionId: adminSessionId,
+
+          token: adminToken,
+
+          retry,
+
+          status:
+            status === 401 || status === 403
+              ? "denied"
+              : "network",
+
+        });
+
       }
+
     };
 
     verifyAdmin();
 
     return () => {
+
       active = false;
+
+      controller.abort();
+
     };
-  }, [isAuth, role, token, sessionId, retry]);
 
-  if (!sessionId) {
-    return <Navigate to="/admin-login" replace />;
-  }
+  }, [
+    isAdminAuth,
+    adminSessionId,
+    adminToken,
+    retry,
+  ]);
 
-  if (!isAuth) {
+  // ========================================
+  // ADMINISTRATOR LOGIN REQUIRED
+  // ========================================
+
+  if (
+    !isAdminAuth ||
+    !adminSessionId ||
+    !adminToken
+  ) {
+
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center text-white">
-        Restoring session...
-      </div>
+
+      <Navigate
+        to="/admin-login"
+        replace
+      />
+
     );
+
   }
 
-  if (role !== "admin" || error === "denied") {
-    return <Navigate to="/" replace />;
-  }
+  // ========================================
+  // CURRENT VERIFICATION RESULT
+  // ========================================
 
-  if (error === "network") {
+  const status =
+
+    verification?.sessionId === adminSessionId &&
+
+    verification?.token === adminToken &&
+
+    verification?.retry === retry
+
+      ? verification.status
+
+      : "loading";
+
+  // ========================================
+  // ADMINISTRATOR ACCESS DENIED
+  // ========================================
+
+  if (status === "denied") {
+
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center text-white gap-4">
-        <p>Unable to verify administrator session.</p>
+
+      <Navigate
+        to="/admin-login"
+        replace
+      />
+
+    );
+
+  }
+
+  // ========================================
+  // NETWORK FAILURE
+  // ========================================
+
+  if (status === "network") {
+
+    return (
+
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center text-white gap-4 px-4">
+
+        <p className="text-center">
+          Unable to verify administrator session.
+        </p>
 
         <button
           type="button"
-          onClick={() => setRetry((prev) => prev + 1)}
-          className="bg-emerald-600 px-6 py-3 rounded-xl"
+          onClick={() =>
+            setRetry((previous) => previous + 1)
+          }
+          className="bg-emerald-600 hover:bg-emerald-500 px-6 py-3 rounded-xl"
         >
+
           Try Again
+
         </button>
+
       </div>
+
     );
+
   }
 
-  if (!token || verifiedToken !== token) {
+  // ========================================
+  // ADMIN VERIFICATION LOADER
+  // ========================================
+
+  if (status !== "verified") {
+
     return (
+
       <div className="min-h-screen bg-black flex flex-col items-center justify-center text-white">
+
         <div className="w-12 h-12 border-4 border-gray-700 border-t-emerald-500 rounded-full animate-spin mb-5" />
 
-        <p>Verifying administrator session...</p>
+        <p>
+          Verifying administrator session...
+        </p>
+
       </div>
+
     );
+
   }
 
+  // ========================================
+  // AUTHORIZED ADMINISTRATOR
+  // ========================================
+
   return children;
+
+};
+
+AdminProtectedRoute.propTypes = {
+  children: PropTypes.node.isRequired,
 };
 
 export default AdminProtectedRoute;
