@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Truck, RefreshCw, CheckCircle } from "lucide-react";
-import axiosInstance from "../axiosInstance";
+import { adminAxios as axiosInstance } from "../auth/apiClients";
 import toast from "react-hot-toast";
 
 const BASE = "/api/admin/shiprocket/";
