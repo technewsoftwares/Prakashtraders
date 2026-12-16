@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 import random
 import requests
 import logging
@@ -29,7 +30,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         ]:
             return [AllowAny()]
 
-        return [IsAdminUser()]
+        return [IsAdministrator()]
    
     # Validate shipping details for administrator writes.
     def _save_shipping_details(self, serializer):
