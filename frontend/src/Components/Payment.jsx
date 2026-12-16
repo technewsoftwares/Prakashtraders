@@ -1,3 +1,4 @@
+import { load } from "@cashfreepayments/cashfree-js";
 import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { customerAxios as axiosInstance } from "../auth/apiClients";
@@ -22,7 +23,10 @@ const Payment = () => {
   });
    
   const [isPincodeValid, setIsPincodeValid] = useState(false);
-  const isProcessing = false;
+  const [isProcessing, setIsProcessing] = useState(false);
+  const paymentLock = useRef(false);
+  const checkoutKey = useRef(null);
+  const [paymentError, setPaymentError] = useState("");
   const quoteLock = useRef(false);
   const pinRequest = useRef(0);
   const [pinLoading, setPinLoading] = useState(false);
@@ -198,6 +202,38 @@ const totalMRP = cartItems.reduce(
   };
 
 
+
+  const pay = async () => {
+    if (paymentLock.current || !identityReady || !activeCourier || !validPackage || !isCurrentSession("customer", sessionId)) return;
+    if (address.name.trim().length < 3 || !/^[6-9][0-9]{9}$/.test(address.mobile) || address.fullAddress.trim().length < 10 || !isPincodeValid) {
+      setPaymentError("Enter your complete delivery address and valid mobile number."); return;
+    }
+    paymentLock.current = true;
+    setIsProcessing(true);
+    setPaymentError("");
+    try {
+      const cashfree = await load({mode: "production"});
+      if (!isCurrentSession("customer", sessionId)) return;
+      checkoutKey.current ||= crypto.randomUUID();
+      const {data} = await axiosInstance.post("/api/create-order/", {
+        checkout_key: checkoutKey.current, amount: totalPayable.toFixed(2), courier_id: activeCourier.courier_id,
+        name: address.name, mobile: address.mobile, address: address.fullAddress, pincode: address.pincode,
+        city: address.city, district: address.district, state: address.state, items
+      }, {_authSessionId: sessionId, timeout: 120000});
+      if (!isCurrentSession("customer", sessionId)) return;
+      if (!data.payment_session_id || !data.order_id) throw new Error("Payment session unavailable");
+      await cashfree.checkout({paymentSessionId: data.payment_session_id, redirectTarget: "_modal"});
+      for (let i = 0; i < 5; i++) {
+        if (!isCurrentSession("customer", sessionId)) return;
+        const result = await axiosInstance.post("/api/verify-payment/", {order_id: data.order_id}, {_authSessionId: sessionId});
+        if (result.data.status === "PAID") { navigate("/my-orders"); return; }
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      }
+      setPaymentError("Payment not yet confirmed. Check My Orders or contact support before paying again.");
+    } catch (error) {
+      setPaymentError(error.response?.data?.error || "Payment could not be confirmed. Check My Orders before retrying.");
+    } finally { paymentLock.current = false; setIsProcessing(false); }
+  };
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-zinc-100 py-10">
@@ -443,19 +479,13 @@ const totalMRP = cartItems.reduce(
                 </span>
               </div>
 
-              {/* PAY BUTTON */}
-              <button
-                disabled
-                className={`mt-6 w-full py-4 rounded-2xl font-black text-lg transition-all ${
-                  "bg-zinc-800 text-zinc-600 cursor-not-allowed"
-                }`}
-              >
-                {activeCourier ? "PAYMENT TEMPORARILY UNAVAILABLE" : "SELECT DELIVERY OPTION"}
+              <button type="button" onClick={pay}
+                disabled={isProcessing || shippingLoading || !activeCourier || !identityReady || !validPackage || !isPincodeValid}
+                className="mt-6 w-full py-4 rounded-2xl font-black text-lg bg-emerald-500 text-black disabled:opacity-50">
+                {isProcessing ? "Processing…" : activeCourier ? `PAY ₹${totalPayable.toFixed(2)}` : "SELECT DELIVERY OPTION"}
               </button>
-              
-              <p className="text-center text-zinc-600 text-xs mt-4">
-                Delivery quotation only. Online payment is temporarily unavailable.
-              </p>
+              {paymentError && <p role="alert" className="text-red-400 mt-3">{paymentError}</p>}
+              <p className="text-center text-zinc-500 text-xs mt-4">Secure payment powered by Cashfree</p>
             </div>
           </div>
         </div>
