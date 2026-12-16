@@ -8,11 +8,10 @@ import { API_BASE } from "./Config";
 
 const axiosInstance = axios.create({
   baseURL: API_BASE,
-  headers: {
-    "Content-Type": "application/json",
-  },
   timeout: 30000,
 });
+
+const API_ORIGIN = new URL(API_BASE).origin;
 
 // ==========================================
 // AUTHENTICATION STORAGE
@@ -48,6 +47,10 @@ const getSession = () => ({
 
 const decodeToken = (token) => {
   try {
+    if (typeof token !== "string") {
+      return null;
+    }
+
     const parts = token.split(".");
 
     if (parts.length !== 3) {
@@ -75,15 +78,14 @@ const decodeToken = (token) => {
 // ==========================================
 
 const getTokenUserId = (token) => {
-
   const payload = decodeToken(token);
 
-  const userId = payload?.user_id ?? payload?.sub;
+  const userId =
+    payload?.user_id ?? payload?.sub;
 
   return userId == null
     ? null
     : String(userId);
-
 };
 
 // ==========================================
@@ -95,22 +97,25 @@ const isValidSession = (session) => {
   if (
     !session.accessToken ||
     !session.refreshToken ||
-    !session.role ||
-    !session.sessionId
+    !session.sessionId ||
+    !["user", "admin"].includes(session.role)
   ) {
     return false;
   }
 
-  const accessUserId = getTokenUserId(
-    session.accessToken
-  );
+  const accessPayload =
+    decodeToken(session.accessToken);
 
-  const refreshUserId = getTokenUserId(
-    session.refreshToken
-  );
+  const refreshPayload =
+    decodeToken(session.refreshToken);
 
-  // Access and refresh tokens must belong
-  // to the same user
+  const accessUserId =
+    getTokenUserId(session.accessToken);
+
+  const refreshUserId =
+    getTokenUserId(session.refreshToken);
+
+  // Both tokens must belong to the same account
 
   if (
     !accessUserId ||
@@ -120,7 +125,16 @@ const isValidSession = (session) => {
     return false;
   }
 
-  // Validate admin token consistency
+  // Validate JWT token types
+
+  if (
+    accessPayload?.token_type !== "access" ||
+    refreshPayload?.token_type !== "refresh"
+  ) {
+    return false;
+  }
+
+  // Validate administrator token consistency
 
   if (
     session.role === "admin" &&
@@ -129,17 +143,16 @@ const isValidSession = (session) => {
     return false;
   }
 
-  // Customers must never retain admin tokens
+  // Customer sessions must not contain admin tokens
 
   if (
-    session.role !== "admin" &&
+    session.role === "user" &&
     session.adminToken
   ) {
     return false;
   }
 
   return true;
-
 };
 
 // ==========================================
@@ -147,28 +160,39 @@ const isValidSession = (session) => {
 // ==========================================
 
 const isSameSession = (sessionId) => {
-
   return (
     Boolean(sessionId) &&
     localStorage.getItem("auth_session_id") ===
       sessionId
   );
-
 };
 
 // ==========================================
-// CLEAR AUTHENTICATION
+// CHECK EXACT SESSION CREDENTIALS
 // ==========================================
 
-const clearAuthSession = (sessionId) => {
+const hasSameCredentials = (session) => {
+  const current = getSession();
 
-  // Never clear a newly logged-in account
-  // because an older request failed
+  return (
+    Boolean(session.sessionId) &&
+    current.sessionId === session.sessionId &&
+    current.accessToken === session.accessToken &&
+    current.refreshToken === session.refreshToken &&
+    current.role === session.role &&
+    current.adminToken === session.adminToken
+  );
+};
 
-  if (
-    sessionId &&
-    !isSameSession(sessionId)
-  ) {
+// ==========================================
+// CLEAR CONFIRMED INVALID SESSION
+// ==========================================
+
+const clearAuthSession = (session) => {
+
+  // Never clear missing, changed or newer sessions
+
+  if (!hasSameCredentials(session)) {
     return false;
   }
 
@@ -181,7 +205,6 @@ const clearAuthSession = (sessionId) => {
   );
 
   return true;
-
 };
 
 // ==========================================
@@ -190,7 +213,7 @@ const clearAuthSession = (sessionId) => {
 
 const isPublicAuthRequest = (url = "") => {
 
-  const path = url
+  const path = String(url)
     .split("?")[0]
     .replace(/\/+$/, "");
 
@@ -210,27 +233,52 @@ const isPublicAuthRequest = (url = "") => {
   return publicEndpoints.some(
     (endpoint) => path.endsWith(endpoint)
   );
+};
 
+// ==========================================
+// REMOVE AUTHORIZATION HEADER
+// ==========================================
+
+const removeAuthorization = (config) => {
+
+  if (!config.headers) {
+    return;
+  }
+
+  if (typeof config.headers.delete === "function") {
+
+    config.headers.delete("Authorization");
+
+  } else {
+
+    delete config.headers.Authorization;
+    delete config.headers.authorization;
+
+  }
 };
 
 // ==========================================
 // REFRESH ACCESS TOKEN
 // ==========================================
 
-const refreshAccessToken = async (sessionId) => {
+const refreshAccessToken = (sessionId) => {
 
   const session = getSession();
+
+  // Validate without deleting credentials
 
   if (
     !isSameSession(sessionId) ||
     !isValidSession(session)
   ) {
-    throw new Error(
-      "Invalid or changed authentication session"
+    return Promise.reject(
+      new Error(
+        "Invalid or changed authentication session"
+      )
     );
   }
 
-  // Reuse refresh only for the same session
+  // Reuse an existing refresh request for this session
 
   if (refreshRequests.has(sessionId)) {
     return refreshRequests.get(sessionId);
@@ -239,9 +287,10 @@ const refreshAccessToken = async (sessionId) => {
   const originalRefreshToken =
     session.refreshToken;
 
-  const originalUserId = getTokenUserId(
-    session.accessToken
-  );
+  const originalUserId =
+    getTokenUserId(session.accessToken);
+
+  // Use raw Axios to avoid interceptor recursion
 
   const refreshPromise = axios
     .post(
@@ -256,6 +305,7 @@ const refreshAccessToken = async (sessionId) => {
         },
       }
     )
+
     .then((response) => {
 
       const newAccessToken =
@@ -265,17 +315,21 @@ const refreshAccessToken = async (sessionId) => {
         response.data?.refresh ||
         originalRefreshToken;
 
+      // Validate refresh response
+
       if (
         typeof newAccessToken !== "string" ||
-        !newAccessToken
+        !newAccessToken.trim() ||
+        typeof newRefreshToken !== "string" ||
+        !newRefreshToken.trim()
       ) {
         throw new Error(
-          "No access token returned"
+          "Invalid token refresh response"
         );
       }
 
-      // Prevent an old refresh request
-      // from overwriting a new account
+      // Prevent an old refresh request from
+      // overwriting a newly logged-in account
 
       if (!isSameSession(sessionId)) {
         throw new Error(
@@ -295,16 +349,13 @@ const refreshAccessToken = async (sessionId) => {
         );
       }
 
-      // Confirm the refreshed token belongs
-      // to the original account
+      // Confirm refreshed token identity
 
-      const newAccessUserId = getTokenUserId(
-        newAccessToken
-      );
+      const newAccessUserId =
+        getTokenUserId(newAccessToken);
 
-      const newRefreshUserId = getTokenUserId(
-        newRefreshToken
-      );
+      const newRefreshUserId =
+        getTokenUserId(newRefreshToken);
 
       if (
         !originalUserId ||
@@ -316,7 +367,41 @@ const refreshAccessToken = async (sessionId) => {
         );
       }
 
-      // Save refreshed credentials
+      // Confirm token types
+
+      if (
+        decodeToken(newAccessToken)?.token_type !==
+          "access" ||
+        decodeToken(newRefreshToken)?.token_type !==
+          "refresh"
+      ) {
+        throw new Error(
+          "Invalid refreshed token types"
+        );
+      }
+
+      // Another request or tab may have already
+      // refreshed the same authentication session
+
+      if (
+        currentSession.accessToken !==
+          session.accessToken &&
+        isValidSession(currentSession)
+      ) {
+        return currentSession.accessToken;
+      }
+
+      // Final session validation before saving
+
+      if (!hasSameCredentials(session)) {
+        throw new Error(
+          "Authentication session changed before saving"
+        );
+      }
+
+      // ======================================
+      // SAVE REFRESHED CREDENTIALS
+      // ======================================
 
       localStorage.setItem(
         "access_token",
@@ -328,8 +413,8 @@ const refreshAccessToken = async (sessionId) => {
         newRefreshToken
       );
 
-      // Synchronize admin token only
-      // for an existing admin session
+      // Synchronize administrator token only
+      // for an existing administrator session
 
       if (session.role === "admin") {
 
@@ -340,9 +425,7 @@ const refreshAccessToken = async (sessionId) => {
 
       } else {
 
-        localStorage.removeItem(
-          "adminToken"
-        );
+        localStorage.removeItem("adminToken");
 
       }
 
@@ -355,6 +438,50 @@ const refreshAccessToken = async (sessionId) => {
       return newAccessToken;
 
     })
+
+    .catch((error) => {
+
+      const status =
+        error.response?.status;
+
+      const errorCode =
+        error.response?.data?.code;
+
+      // Clear credentials only when the backend
+      // explicitly rejects this exact refresh token.
+      //
+      // Do not clear credentials for:
+      // - Network failures
+      // - Request timeouts
+      // - Server errors
+      // - Session validation errors
+      // - Account switching
+      // - Unexpected response formats
+
+      if (
+        status === 401 &&
+        errorCode === "token_not_valid"
+      ) {
+
+        const cleared =
+          clearAuthSession(session);
+
+        if (cleared) {
+
+          const loginPath =
+            session.role === "admin"
+              ? "/admin-login"
+              : "/login";
+
+          window.location.replace(loginPath);
+
+        }
+      }
+
+      return Promise.reject(error);
+
+    })
+
     .finally(() => {
 
       refreshRequests.delete(sessionId);
@@ -367,7 +494,6 @@ const refreshAccessToken = async (sessionId) => {
   );
 
   return refreshPromise;
-
 };
 
 // ==========================================
@@ -380,22 +506,43 @@ axiosInstance.interceptors.request.use(
 
     config.headers = config.headers || {};
 
-    // Login and registration must not
-    // receive credentials from an old account
+    // Identify the destination of this request
 
-    if (isPublicAuthRequest(config.url)) {
+    const target = new URL(
+      config.url || "",
+      config.baseURL || API_BASE
+    );
 
-      delete config.headers.Authorization;
-      delete config.headers.authorization;
+    // Never send authentication credentials
+    // to an external website or API
+
+    if (target.origin !== API_ORIGIN) {
+
+      removeAuthorization(config);
 
       config._authSessionId = null;
+      config._authAccessToken = null;
 
       return config;
 
     }
 
-    // Never retry a request using a
-    // different account's credentials
+    // Login and registration must not receive
+    // credentials from an old account
+
+    if (isPublicAuthRequest(target.pathname)) {
+
+      removeAuthorization(config);
+
+      config._authSessionId = null;
+      config._authAccessToken = null;
+
+      return config;
+
+    }
+
+    // Never retry a request using a different
+    // account's authentication credentials
 
     if (
       config._authSessionId &&
@@ -410,39 +557,50 @@ axiosInstance.interceptors.request.use(
 
     const session = getSession();
 
-    // No authenticated session
+    // ======================================
+    // ANONYMOUS REQUEST
+    // ======================================
 
     if (!session.accessToken) {
 
-      delete config.headers.Authorization;
-      delete config.headers.authorization;
+      removeAuthorization(config);
 
       config._authSessionId = null;
+      config._authAccessToken = null;
 
       return config;
 
     }
 
-    // Reject inconsistent credentials
+    // ======================================
+    // VALIDATE AUTHENTICATION SESSION
+    // ======================================
 
     if (!isValidSession(session)) {
 
-      clearAuthSession(session.sessionId);
+      removeAuthorization(config);
+
+      // IMPORTANT FIX:
+      // Never delete authentication credentials
+      // merely because validation fails.
 
       return Promise.reject(
         new Error(
-          "Invalid session. Please login again."
+          "Authentication session is inconsistent"
         )
       );
 
     }
 
-    // Attach the current account's token
+    // ======================================
+    // ATTACH CURRENT ACCOUNT TOKEN
+    // ======================================
 
     config.headers.Authorization =
       `Bearer ${session.accessToken}`;
 
-    // Remember the identity of this request
+    // Remember the session associated with
+    // this specific request
 
     config._authSessionId =
       session.sessionId;
@@ -464,13 +622,17 @@ axiosInstance.interceptors.request.use(
 
 axiosInstance.interceptors.response.use(
 
+  // ========================================
+  // SUCCESSFUL RESPONSE
+  // ========================================
+
   (response) => {
 
     const sessionId =
       response.config?._authSessionId;
 
-    // Do not return old account data
-    // after switching accounts
+    // Do not return data belonging to
+    // a previously authenticated account
 
     if (
       sessionId &&
@@ -487,6 +649,10 @@ axiosInstance.interceptors.response.use(
 
   },
 
+  // ========================================
+  // FAILED RESPONSE
+  // ========================================
+
   async (error) => {
 
     const originalRequest = error.config;
@@ -498,8 +664,8 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    // Only handle expired or invalid
-    // authentication responses
+    // Only handle authentication failures.
+    // Do not refresh on HTTP 403, 404 or 500.
 
     if (error.response.status !== 401) {
       return Promise.reject(error);
@@ -524,14 +690,15 @@ axiosInstance.interceptors.response.use(
     const sessionId =
       originalRequest._authSessionId;
 
-    // Anonymous requests must not
-    // trigger an authenticated refresh
+    // Anonymous requests must not trigger
+    // authenticated token refresh
 
     if (!sessionId) {
       return Promise.reject(error);
     }
 
-    // Ignore errors from previous accounts
+    // Ignore authentication errors from
+    // previously logged-in accounts
 
     if (!isSameSession(sessionId)) {
       return Promise.reject(error);
@@ -544,9 +711,16 @@ axiosInstance.interceptors.response.use(
       const session = getSession();
 
       if (!isValidSession(session)) {
-        throw new Error(
-          "Invalid authentication session"
+
+        // IMPORTANT:
+        // Reject the request without clearing storage.
+
+        return Promise.reject(
+          new Error(
+            "Authentication session is inconsistent"
+          )
         );
+
       }
 
       let newAccessToken;
@@ -565,9 +739,7 @@ axiosInstance.interceptors.response.use(
       } else {
 
         newAccessToken =
-          await refreshAccessToken(
-            sessionId
-          );
+          await refreshAccessToken(sessionId);
 
       }
 
@@ -578,6 +750,18 @@ axiosInstance.interceptors.response.use(
           "Account changed before request retry"
         );
       }
+
+      const currentSession = getSession();
+
+      if (!isValidSession(currentSession)) {
+        throw new Error(
+          "Authentication session changed before retry"
+        );
+      }
+
+      // ======================================
+      // RETRY ORIGINAL REQUEST
+      // ======================================
 
       originalRequest.headers =
         originalRequest.headers || {};
@@ -594,59 +778,27 @@ axiosInstance.interceptors.response.use(
 
     } catch (refreshError) {
 
-      console.error(
-        "Authentication refresh failed:",
-        refreshError.message
+      // IMPORTANT FIX:
+      // Do not automatically clear authentication
+      // credentials when a refresh operation fails.
+
+      console.warn(
+        "Authentication refresh unsuccessful:",
+        refreshError.response?.status ||
+        refreshError.code ||
+        "Session validation failed"
       );
 
-      // An older request must never log
-      // out a newly authenticated account
-
-      if (!isSameSession(sessionId)) {
-        return Promise.reject(refreshError);
-      }
-
-      // Preserve the session during temporary
-      // network or server failures
-
-      const status =
-        refreshError.response?.status;
-
-      if (
-        refreshError.code === "ECONNABORTED" ||
-        refreshError.code === "ERR_NETWORK" ||
-        status >= 500
-      ) {
-        return Promise.reject(refreshError);
-      }
-
-      const currentRole =
-        localStorage.getItem("role");
-
-      const cleared =
-        clearAuthSession(sessionId);
-
-      if (cleared) {
-
-        const loginPath =
-          currentRole === "admin"
-            ? "/admin-login"
-            : "/login";
-
-        window.location.replace(
-          loginPath
-        );
-
-      }
-
-      return Promise.reject(
-        refreshError
-      );
+      return Promise.reject(refreshError);
 
     }
 
   }
 
 );
+
+// ==========================================
+// EXPORT AXIOS INSTANCE
+// ==========================================
 
 export default axiosInstance;
