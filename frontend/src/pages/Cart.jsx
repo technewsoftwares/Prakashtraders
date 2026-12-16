@@ -1,57 +1,328 @@
 
-import React, { useContext } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import {
+  useContext,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  Link,
+  useNavigate,
+} from "react-router-dom";
+
 import { IoTrashOutline } from "react-icons/io5";
+
+import {
+  ShoppingCart,
+  Plus,
+  Minus,
+  Truck,
+  RefreshCw,
+} from "lucide-react";
+
 import { ShopContext } from "../Context/Context";
 
+import toast from "react-hot-toast";
+
+
 const Cart = () => {
-  const { cartItems, removeFromCart } =
-    useContext(ShopContext);
+
+  const {
+    isAuth,
+    role,
+    cartItems,
+    cartLoading,
+    cartError,
+    removeFromCart,
+    updateCartQuantity,
+    reloadCart,
+  } = useContext(ShopContext);
 
   const navigate = useNavigate();
+
+  const [busyIds, setBusyIds] =
+    useState([]);
+
+  const pending = useRef(new Set());
+
+  // ========================================
+  // CART CALCULATIONS
+  // ========================================
 
   const total = cartItems.reduce(
     (sum, item) =>
       sum +
       Number(item.price || 0) *
-        Number(item.qty || 1),
+      Number(item.qty || 1),
     0
   );
 
   const totalQuantity = cartItems.reduce(
-    (sum, item) => sum + Number(item.qty || 1),
+    (sum, item) =>
+      sum + Number(item.qty || 1),
     0
   );
 
+  const unavailableItems = cartItems.some(
+    (item) =>
+      item.is_active === false ||
+      Number(item.stock || 0) <
+        Number(item.qty || 1)
+  );
+
   const formatPrice = (amount) =>
-    Number(amount || 0).toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
+    Number(amount || 0).toLocaleString(
+      "en-IN",
+      {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }
+    );
+
+  // ========================================
+  // PRODUCT REQUEST LOCK
+  // ========================================
+
+  const startOperation = (id) => {
+
+    if (pending.current.has(id)) {
+      return false;
+    }
+
+    pending.current.add(id);
+
+    setBusyIds((previous) => [
+      ...previous,
+      id,
+    ]);
+
+    return true;
+
+  };
+
+  const finishOperation = (id) => {
+
+    pending.current.delete(id);
+
+    setBusyIds((previous) =>
+      previous.filter(
+        (itemId) => itemId !== id
+      )
+    );
+
+  };
+
+  // ========================================
+  // UPDATE QUANTITY
+  // ========================================
+
+  const handleQuantity = async (
+    item,
+    quantity
+  ) => {
+
+    if (
+      quantity < 1 ||
+      quantity > 100 ||
+      quantity > Number(item.stock || 0)
+    ) {
+      return;
+    }
+
+    if (!startOperation(item.id)) return;
+
+    try {
+
+      await updateCartQuantity(
+        item.id,
+        quantity
+      );
+
+    } finally {
+
+      finishOperation(item.id);
+
+    }
+
+  };
+
+  // ========================================
+  // REMOVE PRODUCT
+  // ========================================
+
+  const handleRemove = async (id) => {
+
+    if (!startOperation(id)) return;
+
+    try {
+
+      await removeFromCart(id);
+
+    } finally {
+
+      finishOperation(id);
+
+    }
+
+  };
+
+  // ========================================
+  // CHECKOUT
+  // ========================================
 
   const handleCheckout = () => {
-    if (!cartItems.length) return;
+
+    if (
+      !isAuth ||
+      role !== "user"
+    ) {
+
+      navigate("/login");
+
+      return;
+
+    }
+
+    if (
+      cartLoading ||
+      cartError ||
+      busyIds.length > 0 ||
+      !cartItems.length
+    ) {
+      return;
+    }
+
+    if (unavailableItems) {
+
+      toast.error(
+        "Please remove unavailable products or correct their quantities."
+      );
+
+      return;
+
+    }
 
     if (totalQuantity !== 1) {
-      alert(
-        "Automatic shipping is currently available for one product per order. Please contact Prakash Traders for multi-item delivery."
+
+      toast.error(
+        "Automatic shipping is currently available for one product per order."
       );
+
       return;
+
     }
 
     navigate("/payment", {
       state: {
         items: cartItems,
-        total: total,
+        total,
         source: "cart",
       },
     });
+
   };
 
+  // ========================================
+  // LOGIN REQUIRED
+  // ========================================
+
+  if (!isAuth || role !== "user") {
+
+    return (
+
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-4">
+
+        <ShoppingCart
+          size={72}
+          className="text-zinc-500 mb-6"
+        />
+
+        <h1 className="text-3xl font-bold mb-3 text-center">
+          Login to View Your Cart
+        </h1>
+
+        <p className="text-zinc-400 text-center mb-8">
+          Sign in to access your saved shopping cart.
+        </p>
+
+        <Link
+          to="/login"
+          className="bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-8 py-3 rounded-xl"
+        >
+          Customer Login
+        </Link>
+
+      </div>
+
+    );
+
+  }
+
+  // ========================================
+  // LOADING STATE
+  // ========================================
+
+  if (cartLoading) {
+
+    return (
+
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center">
+
+        <RefreshCw
+          size={36}
+          className="animate-spin text-emerald-400 mb-4"
+        />
+
+        <p className="text-zinc-400">
+          Loading your saved cart...
+        </p>
+
+      </div>
+
+    );
+
+  }
+
+  // ========================================
+  // ERROR STATE
+  // ========================================
+
+  if (cartError) {
+
+    return (
+
+      <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-4">
+
+        <h2 className="text-2xl font-bold mb-3">
+          Unable to Load Cart
+        </h2>
+
+        <p className="text-zinc-400 mb-6">
+          Please try again.
+        </p>
+
+        <button
+          type="button"
+          onClick={reloadCart}
+          className="bg-emerald-500 text-black font-bold px-6 py-3 rounded-xl"
+        >
+          Try Again
+        </button>
+
+      </div>
+
+    );
+
+  }
+
+  // ========================================
   // EMPTY CART
+  // ========================================
 
   if (cartItems.length === 0) {
+
     return (
+
       <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center px-4">
 
         <div className="text-7xl mb-6">
@@ -69,16 +340,23 @@ const Cart = () => {
 
         <Link
           to="/products/all-products"
-          className="bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-8 py-3 rounded-xl transition"
+          className="bg-emerald-500 hover:bg-emerald-400 text-black font-bold px-8 py-3 rounded-xl"
         >
           Continue Shopping
         </Link>
 
       </div>
+
     );
+
   }
 
+  // ========================================
+  // SHOPPING CART
+  // ========================================
+
   return (
+
     <div className="min-h-screen bg-black text-white py-10 px-4 sm:px-6 lg:px-12">
 
       <div className="max-w-7xl mx-auto">
@@ -106,86 +384,186 @@ const Cart = () => {
 
           <div className="lg:col-span-2 space-y-4">
 
-            {cartItems.map((item) => (
+            {cartItems.map((item) => {
 
-              <div
-                key={item.id}
-                className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center gap-5"
-              >
+              const quantity =
+                Number(item.qty || 1);
 
-                {/* PRODUCT IMAGE */}
+              const stock =
+                Number(item.stock || 0);
 
-                <Link
-                  to={`/product/${item.id}`}
-                  className="w-full sm:w-32 h-36 sm:h-32 bg-white rounded-xl overflow-hidden flex items-center justify-center shrink-0"
+              const busy =
+                busyIds.includes(item.id);
+
+              const unavailable =
+                item.is_active === false ||
+                stock < quantity;
+
+              return (
+
+                <div
+                  key={item.id}
+                  className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center gap-5"
                 >
 
-                  {item.image || item.image_1 ? (
+                  {/* PRODUCT IMAGE */}
+
+                  <Link
+                    to={`/product/${item.id}`}
+                    className="w-full sm:w-32 h-36 sm:h-32 bg-white rounded-xl overflow-hidden flex items-center justify-center shrink-0"
+                  >
+
                     <img
-                      src={item.image || item.image_1}
+                      src={
+                        item.image ||
+                        item.image_1 ||
+                        "/image.jpeg"
+                      }
                       alt={item.name}
                       className="w-full h-full object-contain p-2"
                       loading="lazy"
+                      onError={(event) => {
+
+                        if (
+                          !event.currentTarget.src.endsWith(
+                            "/image.jpeg"
+                          )
+                        ) {
+                          event.currentTarget.src =
+                            "/image.jpeg";
+                        }
+
+                      }}
                     />
-                  ) : (
-                    <span className="text-zinc-500 text-sm">
-                      No Image
-                    </span>
-                  )}
 
-                </Link>
+                  </Link>
 
-                {/* PRODUCT INFORMATION */}
+                  {/* PRODUCT INFORMATION */}
 
-                <div className="flex-1 w-full">
+                  <div className="flex-1 w-full">
 
-                  <h2 className="text-lg font-bold mb-2">
-                    {item.name}
-                  </h2>
+                    <h2 className="text-lg font-bold mb-2">
+                      {item.name}
+                    </h2>
 
-                  {item.brand && (
-                    <p className="text-sm text-zinc-400 mb-2">
-                      {item.brand}
-                    </p>
-                  )}
+                    {item.brand && (
 
-                  <p className="text-emerald-400 text-xl font-bold">
-                    ₹{formatPrice(item.price)}
-                  </p>
+                      <p className="text-sm text-zinc-400 mb-2">
+                        {item.brand}
+                      </p>
 
-                  <p className="text-zinc-400 text-sm mt-2">
-                    Quantity: {item.qty || 1}
-                  </p>
-
-                  <p className="text-white font-semibold mt-2">
-                    Item Total: ₹
-                    {formatPrice(
-                      Number(item.price || 0) *
-                        Number(item.qty || 1)
                     )}
-                  </p>
+
+                    <p className="text-emerald-400 text-xl font-bold">
+                      ₹{formatPrice(item.price)}
+                    </p>
+
+                    {/* QUANTITY CONTROLS */}
+
+                    <div className="flex items-center gap-3 mt-4">
+
+                      <button
+                        type="button"
+                        aria-label="Decrease quantity"
+                        disabled={
+                          busy ||
+                          quantity <= 1 ||
+                          item.is_active === false
+                        }
+                        onClick={() =>
+                          handleQuantity(
+                            item,
+                            quantity - 1
+                          )
+                        }
+                        className="bg-zinc-800 hover:bg-zinc-700 p-2 rounded-lg disabled:opacity-40"
+                      >
+                        <Minus size={16} />
+                      </button>
+
+                      <span className="min-w-8 text-center font-semibold">
+                        {quantity}
+                      </span>
+
+                      <button
+                        type="button"
+                        aria-label="Increase quantity"
+                        disabled={
+                          busy ||
+                          item.is_active === false ||
+                          quantity >= Math.min(stock, 100)
+                        }
+                        onClick={() =>
+                          handleQuantity(
+                            item,
+                            quantity + 1
+                          )
+                        }
+                        className="bg-zinc-800 hover:bg-zinc-700 p-2 rounded-lg disabled:opacity-40"
+                      >
+                        <Plus size={16} />
+                      </button>
+
+                      {busy && (
+
+                        <RefreshCw
+                          size={16}
+                          className="animate-spin text-zinc-400"
+                        />
+
+                      )}
+
+                    </div>
+
+                    {unavailable && (
+
+                      <p className="text-red-400 text-sm mt-3">
+
+                        {
+                          item.is_active === false
+                            ? "Product unavailable"
+                            : "Insufficient stock for selected quantity"
+                        }
+
+                      </p>
+
+                    )}
+
+                    <p className="text-white font-semibold mt-3">
+
+                      Item Total: ₹
+
+                      {formatPrice(
+                        Number(item.price || 0) *
+                        quantity
+                      )}
+
+                    </p>
+
+                  </div>
+
+                  {/* REMOVE PRODUCT */}
+
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      handleRemove(item.id)
+                    }
+                    title="Remove product"
+                    aria-label={`Remove ${item.name}`}
+                    className="bg-red-500/10 hover:bg-red-500/20 text-red-400 p-3 rounded-xl disabled:opacity-50"
+                  >
+
+                    <IoTrashOutline size={22} />
+
+                  </button>
 
                 </div>
 
-                {/* REMOVE PRODUCT */}
+              );
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    removeFromCart(item.id)
-                  }
-                  title="Remove product"
-                  aria-label={`Remove ${item.name}`}
-                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 p-3 rounded-xl transition"
-                >
-                  <IoTrashOutline size={22} />
-                </button>
-
-              </div>
-
-            ))}
-
-            {/* CONTINUE SHOPPING */}
+            })}
 
             <Link
               to="/products/all-products"
@@ -206,9 +584,7 @@ const Cart = () => {
                 Order Summary
               </h2>
 
-              {/* PRODUCT SUBTOTAL */}
-
-              <div className="flex justify-between items-center mb-4">
+              <div className="flex justify-between mb-4">
 
                 <span className="text-zinc-400">
                   Subtotal
@@ -220,9 +596,7 @@ const Cart = () => {
 
               </div>
 
-              {/* TOTAL QUANTITY */}
-
-              <div className="flex justify-between items-center mb-4">
+              <div className="flex justify-between mb-4">
 
                 <span className="text-zinc-400">
                   Total Items
@@ -234,9 +608,7 @@ const Cart = () => {
 
               </div>
 
-              {/* SHIPROCKET SHIPPING CHARGE */}
-
-              <div className="flex justify-between items-center gap-3 mb-5">
+              <div className="flex justify-between gap-3 mb-5">
 
                 <span className="text-zinc-400">
                   Shipping
@@ -250,9 +622,7 @@ const Cart = () => {
 
               <div className="border-t border-zinc-700 my-5" />
 
-              {/* ESTIMATED TOTAL */}
-
-              <div className="flex justify-between items-center mb-2 gap-3">
+              <div className="flex justify-between items-center gap-3 mb-2">
 
                 <span className="text-lg font-bold">
                   Estimated Total
@@ -272,20 +642,23 @@ const Cart = () => {
 
               <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-4 mb-5">
 
-                <p className="text-emerald-400 text-sm font-semibold">
-                  🚚 Delivery Information
-                </p>
+                <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
+
+                  <Truck size={18} />
+
+                  Delivery Information
+
+                </div>
 
                 <p className="text-zinc-400 text-xs leading-relaxed mt-2">
-                  Actual shipping charges and estimated
-                  delivery dates will be calculated
-                  based on your delivery PIN code
-                  during checkout.
+                  Shipping charges and estimated delivery
+                  dates will be calculated using your
+                  delivery PIN code during checkout.
                 </p>
 
               </div>
 
-              {/* MULTI-ITEM SHIPPING NOTICE */}
+              {/* MULTI-ITEM SHIPPING RESTRICTION */}
 
               {totalQuantity > 1 && (
 
@@ -295,14 +668,23 @@ const Cart = () => {
                     Multi-item Delivery
                   </p>
 
-                  <p className="text-zinc-400 text-xs leading-relaxed mt-2">
-                    Automatic shipping quotations are
-                    currently available for one product
-                    per order. Contact Prakash Traders
-                    for multi-item delivery.
+                  <p className="text-zinc-400 text-xs mt-2">
+                    Automatic shipping is currently
+                    available for one product per order.
+                    Contact Prakash Traders for
+                    multi-item delivery.
                   </p>
 
                 </div>
+
+              )}
+
+              {unavailableItems && (
+
+                <p className="text-red-400 text-sm mb-4">
+                  Please correct unavailable products
+                  before proceeding.
+                </p>
 
               )}
 
@@ -311,13 +693,17 @@ const Cart = () => {
               <button
                 type="button"
                 onClick={handleCheckout}
-                disabled={totalQuantity !== 1}
-                className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-4 rounded-xl transition disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={
+                  totalQuantity !== 1 ||
+                  unavailableItems ||
+                  busyIds.length > 0
+                }
+                className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-4 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Proceed to Checkout →
-              </button>
 
-              {/* SECURE PAYMENT */}
+                Proceed to Checkout →
+
+              </button>
 
               <p className="text-center text-zinc-500 text-xs mt-4">
                 🔒 Safe and Secure Payment
@@ -332,7 +718,9 @@ const Cart = () => {
       </div>
 
     </div>
+
   );
+
 };
 
 export default Cart;
