@@ -1,16 +1,13 @@
-import { load } from "@cashfreepayments/cashfree-js";
 import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { customerAxios as axiosInstance } from "../auth/apiClients";
-import { readSession, isCurrentSession, decodeToken } from "../auth/sessionStorage";
+import { load } from "@cashfreepayments/cashfree-js";
+import axiosInstance from "../axiosInstance";
 
 const Payment = () => {
-  const [identity, setIdentity] = useState(null);
-  const [identityError, setIdentityError] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
   // 1. Initialize State with data from Cart Page
-  const [cartItems, setCartItems] = useState(() => (Array.isArray(location.state?.items) ? location.state.items : []).map(item => ({ ...item, qty: Number(item.quantity ?? item.qty ?? NaN) })));
+  const [cartItems, setCartItems] = useState(location.state?.items || []);
   
   const [address, setAddress] = useState({
     name: "",
@@ -25,43 +22,14 @@ const Payment = () => {
   const [isPincodeValid, setIsPincodeValid] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const paymentLock = useRef(false);
-  const checkoutKey = useRef(null);
-  const [paymentError, setPaymentError] = useState("");
-  const quoteLock = useRef(false);
   const pinRequest = useRef(0);
   const [pinLoading, setPinLoading] = useState(false);
   const [quote, setQuote] = useState(null);
   const [selectedCourier, setSelectedCourier] = useState("");
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingError, setShippingError] = useState("");
-  const items = cartItems.map(item => ({id: item.id, qty: Number(item.qty)}));
-  const sessionId = readSession("customer")?.sessionId;
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-    setIdentity(null);
-    setIdentityError("");
-    if (!sessionId) return () => controller.abort();
-    axiosInstance.get("/api/auth/session/", {
-      signal: controller.signal, _authSessionId: sessionId,
-    }).then(({ data }) => {
-      if (!active || !isCurrentSession("customer", sessionId)) return;
-      const claims = decodeToken(readSession("customer")?.accessToken);
-      if (data.authenticated !== true || data.role !== "user" ||
-          data.is_staff !== false || data.is_superuser !== false ||
-          String(data.user_id) !== String(claims?.user_id ?? claims?.sub) ||
-          typeof data.email !== "string" || !data.email.trim()) {
-        throw new Error("Invalid customer identity");
-      }
-      setIdentity({ sessionId, email: data.email });
-    }).catch(() => {
-      if (active && !controller.signal.aborted) setIdentityError("Unable to verify customer account. Please sign in again.");
-    });
-    return () => { active = false; controller.abort(); };
-  }, [sessionId]);
-  const identityReady = identity?.sessionId === sessionId && Boolean(sessionId);
-  const quoteKey = JSON.stringify({sessionId, pincode: address.pincode, items});
-  const validPackage = items.length === 1 && Number.isSafeInteger(Number(items[0]?.id)) && Number(items[0]?.id) > 0 && items[0]?.qty === 1;
+  const items = cartItems.map(item => ({id: item.id, qty: Number(item.qty ?? 1)}));
+  const quoteKey = JSON.stringify({pincode: address.pincode, items});
   useEffect(() => {
     setQuote(null);
     setSelectedCourier("");
@@ -96,9 +64,9 @@ const Payment = () => {
     setCartItems((prevItems) =>
       prevItems.map((item) => {
         if (item.id === id) {
-          const newQty = Number(item.qty) + delta;
+          const newQty = Number(item.qty || 1) + delta;
           // Prevent quantity from going below 1
-          return { ...item, qty: Math.max(1, Math.min(100, newQty)), quantity: Math.max(1, Math.min(100, newQty)) };
+          return { ...item, qty: newQty < 1 ? 1 : newQty };
         }
         return item;
       })
@@ -110,7 +78,7 @@ const Payment = () => {
   // Calculate Selling Price Total (What user pays)
 const localSubtotal = cartItems.reduce(
   (sum, item) =>
-    sum + Number(item.price || 0) * Number(item.qty),
+    sum + Number(item.price || 0) * Number(item.qty || 1),
   0
 );
 
@@ -120,7 +88,7 @@ const totalMRP = cartItems.reduce(
   (sum, item) =>
     sum +
     Number(item.original_price || item.price || 0) *
-      Number(item.qty),
+      Number(item.qty || 1),
   0
 );
 
@@ -130,7 +98,7 @@ const totalMRP = cartItems.reduce(
   const activeCourier = couriers.find(c => String(c.courier_id) === selectedCourier);
   const subtotal = Number(currentQuote?.product_subtotal ?? localSubtotal);
   const shippingCharge = Number(activeCourier?.shipping_charge ?? 0);
-  const totalPayable = Number(activeCourier?.total_payable ?? 0);
+  const totalPayable = subtotal + shippingCharge;
 
   const validatePincode = async (pincode) => {
     const requestId = ++pinRequest.current;
@@ -155,85 +123,124 @@ const totalMRP = cartItems.reduce(
   };
 
   const checkDelivery = async () => {
-    if (!isPincodeValid || quoteLock.current) return;
-    if (!identityReady) { setShippingError("Customer identity is not verified."); return; }
-    if (!sessionId || !isCurrentSession("customer", sessionId)) {
-      setShippingError("Please log in as a customer again.");
-      return;
-    }
-    if (!validPackage) {
-      setShippingError("Contact Prakash Traders for multi-item delivery.");
-      return;
-    }
-    quoteLock.current = true;
+    if (!isPincodeValid || shippingLoading || paymentLock.current) return;
     setShippingLoading(true);
     setShippingError("");
     setQuote(null);
     setSelectedCourier("");
     try {
-      const { data } = await axiosInstance.post("/api/shipping/quote/", {
-        pincode: address.pincode,
-        items: items.map(item => ({ id: Number(item.id), qty: item.qty })),
-      }, { _authSessionId: sessionId, timeout: 90000 });
-      if (!isCurrentSession("customer", sessionId)) return;
-      if (!Array.isArray(data?.available_couriers) || data.pincode !== address.pincode) {
-        throw new Error("Invalid quotation response");
-      }
-      if (!data.serviceable || !data.available_couriers.length) {
+      const {data} = await axiosInstance.post("/api/shipping/quote/", {pincode: address.pincode, items});
+      if (!data.available_couriers?.length) {
         setShippingError("No courier available for this package and PIN code.");
         return;
       }
-      const subtotal = Number(data.product_subtotal);
-      if (data.product_subtotal == null || !Number.isFinite(subtotal) || subtotal <= 0) throw new Error("Invalid subtotal");
-      const available = data.available_couriers.filter(c => c.courier_id && c.courier_name && c.shipping_charge != null && c.shipping_charge !== "" && Number.isFinite(Number(c.shipping_charge)) && Number(c.shipping_charge) >= 0 && c.total_payable != null && Number.isFinite(Number(c.total_payable)) && Math.round(Number(c.total_payable)*100) === Math.round(subtotal*100)+Math.round(Number(c.shipping_charge)*100));
-      if (!available.length) throw new Error("Invalid courier rates");
-      setQuote({ key: quoteKey, data: { ...data, available_couriers: available } });
-      setSelectedCourier(String(available[0].courier_id));
+      setQuote({key: quoteKey, data});
+      setSelectedCourier(String(data.available_couriers[0].courier_id));
     } catch (error) {
-      if (!isCurrentSession("customer", sessionId)) return;
-      const status = error.response?.status;
-      const body = error.response?.data;
-      const message = body?.error || body?.detail || body?.message;
-      setShippingError(status === 401 || status === 403 ? "Customer session not authorized. Please log in again." : typeof message === "string" ? message : status === 400 ? "Invalid quotation request. Check the product quantity and PIN code." : status === 429 ? "Too many requests. Please try again later." : status ? `Delivery check failed (HTTP ${status}). Please try again.` : "Unable to retrieve a valid delivery quotation. Please try again.");
+      setShippingError(error.response?.data?.error || "Unable to check delivery. Please try again.");
     } finally {
-      quoteLock.current = false;
       setShippingLoading(false);
     }
   };
 
+  const handlePayment = async () => {
 
+    if (!activeCourier || shippingLoading) { alert("Check delivery and select a courier first."); return; }
+    if (
+        address.name.trim().length < 3 ||
+        address.mobile.length !== 10 ||
+        !isPincodeValid ||
+        address.fullAddress.trim().length < 10
+    ) {
+    alert("Please enter valid Name, Pincode and Address.");
+    return;
+   }  
 
-  const pay = async () => {
-    if (paymentLock.current || !identityReady || !activeCourier || !validPackage || !isCurrentSession("customer", sessionId)) return;
-    if (address.name.trim().length < 3 || !/^[6-9][0-9]{9}$/.test(address.mobile) || address.fullAddress.trim().length < 10 || !isPincodeValid) {
-      setPaymentError("Enter your complete delivery address and valid mobile number."); return;
-    }
-    paymentLock.current = true;
-    setIsProcessing(true);
-    setPaymentError("");
-    try {
-      const cashfree = await load({mode: "production"});
-      if (!isCurrentSession("customer", sessionId)) return;
-      checkoutKey.current ||= crypto.randomUUID();
-      const {data} = await axiosInstance.post("/api/create-order/", {
-        checkout_key: checkoutKey.current, amount: totalPayable.toFixed(2), courier_id: activeCourier.courier_id,
-        name: address.name, mobile: address.mobile, address: address.fullAddress, pincode: address.pincode,
-        city: address.city, district: address.district, state: address.state, items
-      }, {_authSessionId: sessionId, timeout: 120000});
-      if (!isCurrentSession("customer", sessionId)) return;
-      if (!data.payment_session_id || !data.order_id) throw new Error("Payment session unavailable");
-      await cashfree.checkout({paymentSessionId: data.payment_session_id, redirectTarget: "_modal"});
-      for (let i = 0; i < 5; i++) {
-        if (!isCurrentSession("customer", sessionId)) return;
-        const result = await axiosInstance.post("/api/verify-payment/", {order_id: data.order_id}, {_authSessionId: sessionId});
-        if (result.data.status === "PAID") { navigate("/my-orders"); return; }
-        await new Promise(resolve => setTimeout(resolve, 3000));
+  if (paymentLock.current) return;
+  paymentLock.current = true;
+  setIsProcessing(true);
+
+  try {
+  const res = await axiosInstance.post("/api/create-order/", {
+    amount: totalPayable.toFixed(2),
+    courier_id: activeCourier.courier_id,
+    name: address.name,
+    mobile: address.mobile,
+    email: localStorage.getItem("user_email") || "",
+    address: address.fullAddress,
+    pincode: address.pincode,
+    city: address.city,
+    district: address.district,
+    state: address.state,
+    items: cartItems.map((item) => ({
+      id: item.id,
+      qty: Number(item.qty ?? 1),
+    })),
+  });
+
+  const data = res.data;
+
+ if (data.payment_session_id) {
+  const cashfree = await load({ mode: "production" });
+
+  await cashfree.checkout({
+    paymentSessionId: data.payment_session_id,
+  });
+
+  // ==============================
+  // VERIFY CASHFREE PAYMENT
+  // ==============================
+
+    let paymentVerified = false;
+    
+    for (let i = 0; i < 5; i++) {
+      const verifyResponse = await axiosInstance.post(
+        "/api/verify-payment/",
+        {
+          order_id: data.order_id,
+        }
+      );
+    
+
+    
+      if (verifyResponse.data.status === "PAID") {
+        paymentVerified = true;
+        break;
       }
-      setPaymentError("Payment not yet confirmed. Check My Orders or contact support before paying again.");
-    } catch (error) {
-      setPaymentError(error.response?.data?.error || "Payment could not be confirmed. Check My Orders before retrying.");
-    } finally { paymentLock.current = false; setIsProcessing(false); }
+    
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+    
+    if (paymentVerified) {
+      alert("Payment successful! Your order is confirmed.");
+      navigate("/my-orders");
+    } else {
+      alert("Payment verification is still pending.");
+      navigate("/my-orders");
+    }
+
+} else {
+  alert("Failed to create payment");
+}
+
+} catch (error) {
+  setQuote(null);
+  setSelectedCourier("");
+  alert(error.response?.data?.error || error.response?.data?.detail || "Unable to process payment. Please try again.");
+} finally {
+  paymentLock.current = false;
+  setIsProcessing(false);
+}
   };
+
+
+
+  
+  const isFormValid =
+  address.name.trim().length >= 3 &&
+  address.mobile.length === 10 &&
+  isPincodeValid &&
+  address.fullAddress.trim().length >= 10;
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-zinc-100 py-10">
@@ -259,9 +266,6 @@ const totalMRP = cartItems.reduce(
               </h3>
 
               <div className="space-y-4">
-                <div className="text-sm text-zinc-400" role="status">
-                  {identityReady ? `Account email: ${identity.email}` : identityError || "Verifying customer account…"}
-                </div>
                 <input
                   disabled={isProcessing || shippingLoading}
                   type="text"
@@ -346,17 +350,16 @@ const totalMRP = cartItems.reduce(
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
               <h3 className="text-lg font-bold mb-4">Delivery Options</h3>
               <p className="text-zinc-400 text-sm mb-3">Shipping is calculated for one physical product per order. Contact Prakash Traders for multi-item delivery.</p>
-              <button type="button" onClick={checkDelivery} disabled={!isPincodeValid || pinLoading || shippingLoading || isProcessing || !validPackage} className="w-full bg-emerald-500 text-black font-bold py-3 rounded-xl disabled:opacity-50">
+              <button type="button" onClick={checkDelivery} disabled={!isPincodeValid || pinLoading || shippingLoading || isProcessing} className="w-full bg-emerald-500 text-black font-bold py-3 rounded-xl disabled:opacity-50">
                 {shippingLoading ? "Checking delivery..." : "Check Available Couriers"}
               </button>
-              {!validPackage && <p className="text-amber-400 mt-3 text-sm">Only one physical product can be quoted. Return to Cart to change your selection.</p>}
               {shippingError && <p role="alert" className="text-red-400 mt-3 text-sm">{shippingError}</p>}
               {couriers.map(c => <label key={c.courier_id} className="flex items-center gap-3 border border-zinc-700 rounded-xl p-4 mt-3 cursor-pointer">
                 <input type="radio" name="courier" disabled={isProcessing} checked={selectedCourier === String(c.courier_id)} onChange={() => setSelectedCourier(String(c.courier_id))}/>
                 <div className="flex-1"><p className="font-bold">{c.courier_name}</p><p className="text-xs text-zinc-400">Estimated delivery: {c.estimated_delivery_date || (c.estimated_delivery_days ? `${c.estimated_delivery_days} days` : "Not available")}</p></div>
                 <span className="text-emerald-400 font-bold">₹{Number(c.shipping_charge).toFixed(2)}</span>
               </label>)}
-              <p className="text-xs text-zinc-500 mt-3">Delivery dates are estimates. Rates are indicative and must be verified again before payment.</p>
+              <p className="text-xs text-zinc-500 mt-3">Delivery dates are estimates. Rates are verified again before payment.</p>
             </div>
           </div>
 
@@ -368,7 +371,7 @@ const totalMRP = cartItems.reduce(
               {/* PRODUCTS LIST */}
               <div className="max-h-96 overflow-y-auto pr-2 mb-6 custom-scrollbar">
                 {cartItems.map((item) => {
-                  const qty = item.qty;
+                  const qty = item.qty || 1;
                   const unitPrice = Number(item.price);
                   const originalPrice = Number(item.original_price || 0); 
                   const itemTotal = unitPrice * qty;
@@ -420,7 +423,7 @@ const totalMRP = cartItems.reduce(
                             </button>
                             <span className="text-sm font-bold w-4 text-center">{qty}</span>
                             <button 
-                              disabled={isProcessing || shippingLoading || qty >= 1}
+                              disabled={isProcessing || shippingLoading}
                               onClick={() => updateQuantity(item.id, 1)}
                               className="text-emerald-400 hover:text-emerald-300 text-lg font-bold px-1"
                             >
@@ -479,13 +482,22 @@ const totalMRP = cartItems.reduce(
                 </span>
               </div>
 
-              <button type="button" onClick={pay}
-                disabled={isProcessing || shippingLoading || !activeCourier || !identityReady || !validPackage || !isPincodeValid}
-                className="mt-6 w-full py-4 rounded-2xl font-black text-lg bg-emerald-500 text-black disabled:opacity-50">
-                {isProcessing ? "Processing…" : activeCourier ? `PAY ₹${totalPayable.toFixed(2)}` : "SELECT DELIVERY OPTION"}
+              {/* PAY BUTTON */}
+              <button
+                onClick={handlePayment}
+                disabled={!isFormValid || !activeCourier || shippingLoading || isProcessing}
+                className={`mt-6 w-full py-4 rounded-2xl font-black text-lg transition-all ${
+                  isFormValid && activeCourier && !shippingLoading && !isProcessing
+                    ? "bg-emerald-500 hover:bg-emerald-400 text-black cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.4)]"
+                    : "bg-zinc-800 text-zinc-600 cursor-not-allowed"
+                }`}
+              >
+                {isProcessing ? "PROCESSING PAYMENT..." : !isFormValid ? "ENTER ADDRESS TO PAY" : !activeCourier ? "SELECT DELIVERY OPTION" : "PROCEED TO PAY"}
               </button>
-              {paymentError && <p role="alert" className="text-red-400 mt-3">{paymentError}</p>}
-              <p className="text-center text-zinc-500 text-xs mt-4">Secure payment powered by Cashfree</p>
+              
+              <p className="text-center text-zinc-600 text-xs mt-4">
+                Secured by Cashfree
+              </p>
             </div>
           </div>
         </div>
