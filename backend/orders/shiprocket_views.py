@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 
 import os
 import hmac
@@ -222,7 +223,7 @@ def verify_live_cashfree_payment(order):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def fulfillment_review(request, order_id):
     action = request.data.get("action")
     if action not in ("approve", "revoke", "mark_test"):
@@ -259,7 +260,7 @@ def fulfillment_review(request, order_id):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def create_shipment(request, order_id):
 
     serializer = ShipmentInputSerializer(
@@ -441,7 +442,7 @@ def create_shipment(request, order_id):
 
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def list_shipments(request):
 
     shipments = (
@@ -462,7 +463,7 @@ def list_shipments(request):
 
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def shipment_details(request, order_id):
 
     shipment = (
@@ -485,7 +486,7 @@ def shipment_details(request, order_id):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def manage_shipment(request, order_id, action):
 
     valid_actions = [
