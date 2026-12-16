@@ -260,15 +260,15 @@ const AllProducts = () => {
     };
   }, []);
 
-  const handleAddToWishlist = (event, product) => {
+  const handleAddToWishlist = async (event, product) => {
+
     event.preventDefault();
     event.stopPropagation();
-
-    const isAdded = addToWishlist({
+    await addToWishlist({
       ...product,
       image: getProductImage(product),
     });
-
+    
     toast.success(
       isAdded
         ? "Added to Wishlist ❤️"
