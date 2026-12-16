@@ -9,7 +9,7 @@ import {
 import axiosInstance from "../axiosInstance";
 import { API_BASE } from "../Config";
 import toast from "react-hot-toast";
-
+import usePersistentCart from "./usePersistentCart";
 export const ShopContext = createContext();
 
 // ==========================================
@@ -246,10 +246,20 @@ const ShopContextProvider = ({ children }) => {
   // CART STATE
   // ========================================
 
-  const [cartItems, setCartItems] =
-    useState(() =>
-      readStoredArray("cartItems")
-    );
+  const {
+  cartItems,
+  cartLoading,
+  cartError,
+  addToCart,
+  removeFromCart,
+  updateCartQuantity,
+  resetCart,
+  reloadCart,
+} = usePersistentCart(
+  sessionId,
+  role,
+  normalizeProduct
+);
 
   // ========================================
   // WISHLIST STATE
@@ -382,19 +392,6 @@ const ShopContextProvider = ({ children }) => {
     };
 
   }, []);
-
-  // ========================================
-  // SAVE CART
-  // ========================================
-
-  useEffect(() => {
-
-    localStorage.setItem(
-      "cartItems",
-      JSON.stringify(cartItems)
-    );
-
-  }, [cartItems]);
 
   // ========================================
   // LOAD WISHLIST FROM DATABASE
@@ -611,7 +608,7 @@ const ShopContextProvider = ({ children }) => {
       )
     ) {
 
-      setCartItems([]);
+      resetCart();
 
       localStorage.removeItem("cartItems");
 
@@ -1078,32 +1075,32 @@ const ShopContextProvider = ({ children }) => {
   // ========================================
 
   return (
+  <ShopContext.Provider
+    value={{
+      isAuth,
+      token,
+      role,
+      login,
+      logout,
 
-    <ShopContext.Provider
-      value={{
-        isAuth,
-        token,
-        role,
-        login,
-        logout,
+      cartItems,
+      cartLoading,
+      cartError,
+      addToCart,
+      removeFromCart,
+      updateCartQuantity,
+      reloadCart,
 
-        cartItems,
-        addToCart,
-        removeFromCart,
-
-        wishlistItems,
-        wishlistLoading,
-        wishlistError,
-        addToWishlist,
-        removeFromWishlist,
-      }}
-    >
-
-      {children}
-
-    </ShopContext.Provider>
-
-  );
+      wishlistItems,
+      wishlistLoading,
+      wishlistError,
+      addToWishlist,
+      removeFromWishlist,
+    }}
+  >
+    {children}
+  </ShopContext.Provider>
+);
 
 };
 
