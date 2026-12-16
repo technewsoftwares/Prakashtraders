@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useContext } from "react";
 import {
   Package, DollarSign, ShoppingBag, Users,
   Search, User, Phone, Calendar, Gift, Eye, CreditCard,
@@ -9,7 +9,10 @@ import Chart from "react-apexcharts";
 import toast from "react-hot-toast";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
-import axiosInstance from "../axiosInstance";
+import { adminAxios as axiosInstance } from "../auth/apiClients";
+import { getAdminToken } from "../auth/sessionStorage";
+import { ShopContext } from "../Context/Context";
+import { Navigate, useNavigate } from "react-router-dom";
 import InvoiceActions from "./InvoiceActions";
 import ShiprocketView from "./ShiprocketView";
 import { Truck } from "lucide-react";
@@ -27,7 +30,7 @@ const getImageUrl = (path) => {
   return `${API}${path}`;
 };
 
-const getToken = () => localStorage.getItem("access_token");
+const getToken = () => getAdminToken();
 
 /* ===================== CUSTOMERS ===================== */
 const CustomersView = () => {
@@ -37,7 +40,7 @@ const [searchTerm, setSearchTerm] = useState("");
 useEffect(() => {
   const fetchCustomers = async () => {
     try {
-      const token = localStorage.getItem("access_token"); // ✅ FIXED
+      const token = getAdminToken(); // ✅ FIXED
 
 const res = await axiosInstance.get(
   "/api/auth/admin-customers/"
@@ -219,7 +222,7 @@ const [trackingForm, setTrackingForm] = useState({
 const [trackingSaving, setTrackingSaving] = useState(false);
 
  useEffect(() => {
-  const token = localStorage.getItem("access_token");
+  const token = getAdminToken();
 
   // 🔐 AUTH GUARD
   if (!token) {
@@ -1762,16 +1765,9 @@ const CorporateEnquiriesView = () => {
 export default function AdminDashboard() {
   // --- 1. AUTH & ROLE STATE ---
   const [user, setUser] = useState({ name: "Admin User", role: "Super Admin", avatar: "https://ui-avatars.com/api/?name=Admin" });
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    !!localStorage.getItem("access_token")
-  );
+  const { isAdminAuth: isAuthenticated, adminLogout, adminSessionId } = useContext(ShopContext);
+  const navigate = useNavigate();
   const [chartsReady, setChartsReady] = useState(false);
-  useEffect(() => {
-    const token = localStorage.getItem("access_token");
-    if (!token) {
-      setIsAuthenticated(false);
-    }
-  }, []);
   
   useEffect(() => {
     const t = setTimeout(() => setChartsReady(true), 100);
@@ -2138,11 +2134,12 @@ const handleSaveProduct = async (e) => {
   }
 
   try {
-    const token = localStorage.getItem("access_token");
+    const token = getAdminToken();
 
     if (!token) {
       toast.error("Session expired. Please login again.");
-      setIsAuthenticated(false);
+      adminLogout();
+      navigate("/admin-login", { replace: true });
       return;
     }
 
@@ -2236,26 +2233,8 @@ const handleSaveProduct = async (e) => {
     // IMPORTANT:
     // DON'T SET Content-Type HERE
     // -----------------------------
-    const response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: form,
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error("SERVER RESPONSE:", data);
-      throw new Error(
-        data?.detail ||
-        data?.error ||
-        data?.message ||
-        JSON.stringify(data) ||
-        "Unable to save product"
-      );
-    }
+    const response = await axiosInstance.request({ url, method, data: form, _authSessionId: adminSessionId });
+    const data = response.data;
 
     console.log("PRODUCT SAVED:", data);
 
@@ -2331,18 +2310,10 @@ const handleDeleteProduct = async (id) => {
   };
 
   const handleLogout = () => {
-    if (window.confirm("Logout from system?")) setIsAuthenticated(false);
+    if (window.confirm("Logout from system?")) { adminLogout(); navigate("/admin-login", { replace: true }); }
   };
 
-  if (!isAuthenticated) return (
-    <div className="flex h-screen flex-col items-center justify-center bg-slate-50">
-      <div className="w-full max-w-md rounded-3xl bg-white p-10 shadow-xl shadow-slate-200">
-        <h2 className="text-3xl font-black text-slate-900 italic">PRAKASH TRADERS</h2>
-        <p className="mt-2 text-slate-500 font-medium">Please sign in to access management.</p>
-        <button onClick={() => setIsAuthenticated(true)} className="mt-8 w-full rounded-2xl bg-indigo-600 py-4 font-bold text-white shadow-lg shadow-indigo-200 hover:bg-indigo-700 transition-all">Sign In to Dashboard</button>
-      </div>
-    </div>
-  );
+  if (!isAuthenticated) return <Navigate to="/admin-login" replace />;
 
   return (
     <div className="flex w-full max-w-full min-h-screen overflow-x-hidden bg-[#f8fafc] text-slate-900 font-sans">
