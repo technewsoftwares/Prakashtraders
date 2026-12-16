@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { customerAxios as axiosInstance } from "../auth/apiClients";
-import { readSession, isCurrentSession } from "../auth/sessionStorage";
+import { readSession, isCurrentSession, decodeToken } from "../auth/sessionStorage";
 
 const Payment = () => {
+  const [identity, setIdentity] = useState(null);
+  const [identityError, setIdentityError] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
   // 1. Initialize State with data from Cart Page
-  const [cartItems, setCartItems] = useState(() => (location.state?.items || []).map(item => ({ ...item, qty: Number(item.quantity ?? item.qty ?? 1) })));
+  const [cartItems, setCartItems] = useState(() => (Array.isArray(location.state?.items) ? location.state.items : []).map(item => ({ ...item, qty: Number(item.quantity ?? item.qty ?? NaN) })));
   
   const [address, setAddress] = useState({
     name: "",
@@ -28,8 +30,32 @@ const Payment = () => {
   const [selectedCourier, setSelectedCourier] = useState("");
   const [shippingLoading, setShippingLoading] = useState(false);
   const [shippingError, setShippingError] = useState("");
-  const items = cartItems.map(item => ({id: item.id, qty: Number(item.qty ?? 1)}));
+  const items = cartItems.map(item => ({id: item.id, qty: Number(item.qty)}));
   const sessionId = readSession("customer")?.sessionId;
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setIdentity(null);
+    setIdentityError("");
+    if (!sessionId) return () => controller.abort();
+    axiosInstance.get("/api/auth/session/", {
+      signal: controller.signal, _authSessionId: sessionId,
+    }).then(({ data }) => {
+      if (!active || !isCurrentSession("customer", sessionId)) return;
+      const claims = decodeToken(readSession("customer")?.accessToken);
+      if (data.authenticated !== true || data.role !== "user" ||
+          data.is_staff !== false || data.is_superuser !== false ||
+          String(data.user_id) !== String(claims?.user_id ?? claims?.sub) ||
+          typeof data.email !== "string" || !data.email.trim()) {
+        throw new Error("Invalid customer identity");
+      }
+      setIdentity({ sessionId, email: data.email });
+    }).catch(() => {
+      if (active && !controller.signal.aborted) setIdentityError("Unable to verify customer account. Please sign in again.");
+    });
+    return () => { active = false; controller.abort(); };
+  }, [sessionId]);
+  const identityReady = identity?.sessionId === sessionId && Boolean(sessionId);
   const quoteKey = JSON.stringify({sessionId, pincode: address.pincode, items});
   const validPackage = items.length === 1 && Number.isSafeInteger(Number(items[0]?.id)) && Number(items[0]?.id) > 0 && items[0]?.qty === 1;
   useEffect(() => {
@@ -66,9 +92,9 @@ const Payment = () => {
     setCartItems((prevItems) =>
       prevItems.map((item) => {
         if (item.id === id) {
-          const newQty = Number(item.qty || 1) + delta;
+          const newQty = Number(item.qty) + delta;
           // Prevent quantity from going below 1
-          return { ...item, qty: newQty < 1 ? 1 : newQty };
+          return { ...item, qty: Math.max(1, Math.min(100, newQty)), quantity: Math.max(1, Math.min(100, newQty)) };
         }
         return item;
       })
@@ -80,7 +106,7 @@ const Payment = () => {
   // Calculate Selling Price Total (What user pays)
 const localSubtotal = cartItems.reduce(
   (sum, item) =>
-    sum + Number(item.price || 0) * Number(item.qty || 1),
+    sum + Number(item.price || 0) * Number(item.qty),
   0
 );
 
@@ -90,7 +116,7 @@ const totalMRP = cartItems.reduce(
   (sum, item) =>
     sum +
     Number(item.original_price || item.price || 0) *
-      Number(item.qty || 1),
+      Number(item.qty),
   0
 );
 
@@ -126,6 +152,7 @@ const totalMRP = cartItems.reduce(
 
   const checkDelivery = async () => {
     if (!isPincodeValid || quoteLock.current) return;
+    if (!identityReady) { setShippingError("Customer identity is not verified."); return; }
     if (!sessionId || !isCurrentSession("customer", sessionId)) {
       setShippingError("Please log in as a customer again.");
       return;
@@ -196,6 +223,9 @@ const totalMRP = cartItems.reduce(
               </h3>
 
               <div className="space-y-4">
+                <div className="text-sm text-zinc-400" role="status">
+                  {identityReady ? `Account email: ${identity.email}` : identityError || "Verifying customer account…"}
+                </div>
                 <input
                   disabled={isProcessing || shippingLoading}
                   type="text"
@@ -302,7 +332,7 @@ const totalMRP = cartItems.reduce(
               {/* PRODUCTS LIST */}
               <div className="max-h-96 overflow-y-auto pr-2 mb-6 custom-scrollbar">
                 {cartItems.map((item) => {
-                  const qty = item.qty || 1;
+                  const qty = item.qty;
                   const unitPrice = Number(item.price);
                   const originalPrice = Number(item.original_price || 0); 
                   const itemTotal = unitPrice * qty;
