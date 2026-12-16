@@ -25,6 +25,11 @@ from .wishlist_views import (
     WishlistDetailView,
 )
 
+from .cart_views import (
+    CartView,
+    CartDetailView,
+)
+
 
 router = DefaultRouter()
 
@@ -59,7 +64,7 @@ urlpatterns = [
         name="admin-login"
     ),
 
-    # JWT TOKEN REFRESH
+    # TOKEN REFRESH
 
     path(
         "token/refresh/",
@@ -83,7 +88,7 @@ urlpatterns = [
         name="user-profile"
     ),
 
-    # CUSTOMER ADDRESSES
+    # CUSTOMER ADDRESS
 
     path(
         "addresses/",
@@ -109,6 +114,20 @@ urlpatterns = [
         "wishlist/<int:product_id>/",
         WishlistDetailView.as_view(),
         name="customer-wishlist-detail"
+    ),
+
+    # CUSTOMER CART
+
+    path(
+        "cart/",
+        CartView.as_view(),
+        name="customer-cart"
+    ),
+
+    path(
+        "cart/<int:product_id>/",
+        CartDetailView.as_view(),
+        name="customer-cart-detail"
     ),
 
     # ADMIN CUSTOMER MANAGEMENT
@@ -157,9 +176,6 @@ urlpatterns = [
 
     # PRODUCT ROUTER
 
-    path(
-        "",
-        include(router.urls)
-    ),
+    path("", include(router.urls)),
 
 ]
