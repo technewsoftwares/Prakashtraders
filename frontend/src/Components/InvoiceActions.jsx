@@ -1,7 +1,7 @@
 
 import React, { useState } from "react";
 import { Download, FileText } from "lucide-react";
-import axiosInstance from "../axiosInstance";
+import { customerAxios, adminAxios } from "../auth/apiClients";
 
 const InvoiceActions = ({
   orderId,
@@ -10,6 +10,7 @@ const InvoiceActions = ({
   isPaid = false,
 }) => {
 
+  const axiosInstance = isAdmin ? adminAxios : customerAxios;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
