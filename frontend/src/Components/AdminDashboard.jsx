@@ -502,33 +502,56 @@ const handleDeleteOrder = async (orderId) => {
                       {o.status}
                     </span>
                   </td>
-                  <td className="px-8 py-5 text-right">
-                    <div className="flex justify-end gap-2">
-                      <button
-                        onClick={() => {
-                          setTrackingOrder(o);
+<td className="px-8 py-5 text-right">
 
-                          setTrackingForm({
-                            status: "CONFIRMED",
-                            message: "",
-                            tracking_number: "",
-                            carrier: "",
-                            location: "",
-                          });
-                        }}
-                        title="Update Tracking"
-                        className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 p-2 rounded-lg transition-all"
-                      >
-                        <Eye size={18} />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteOrder(o.order_id)}
-                        className="text-slate-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all"
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                    </div> 
-                  </td>
+  <div className="flex flex-col items-end gap-3">
+
+    <div className="flex justify-end gap-2">
+
+      {/* UPDATE TRACKING BUTTON */}
+
+      <button
+        onClick={() => {
+          setTrackingOrder(o);
+
+          setTrackingForm({
+            status: "CONFIRMED",
+            message: "",
+            tracking_number: "",
+            carrier: "",
+            location: "",
+          });
+        }}
+        title="Update Tracking"
+        className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 p-2 rounded-lg transition-all"
+      >
+        <Eye size={18} />
+      </button>
+
+      {/* DELETE ORDER BUTTON */}
+
+      <button
+        onClick={() => handleDeleteOrder(o.order_id)}
+        title="Delete Order"
+        className="text-slate-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all"
+      >
+        <Trash2 size={18} />
+      </button>
+
+    </div>
+
+    {/* GST INVOICE ACTIONS */}
+
+    <InvoiceActions
+      orderId={o.order_id}
+      isAdmin={true}
+      isTestOrder={o.is_test_order !== false}
+      isPaid={o.status === "PAID"}
+    />
+
+  </div>
+
+</td>
                 </tr>
               ))
             )}
@@ -2539,56 +2562,16 @@ const handleDeleteProduct = async (id) => {
                             <span className={`rounded-full px-3 py-1 text-xs font-bold ${p.shipping_dimensions_verified === true ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{p.shipping_dimensions_verified === true ? "Verified" : "Unverified"}</span>
                           </td>
                           
-<td className="px-8 py-5 text-right">
-
-  <div className="flex flex-col items-end gap-3">
-
-    <div className="flex justify-end gap-2">
-
-      {/* UPDATE TRACKING BUTTON */}
-
-      <button
-        onClick={() => {
-          setTrackingOrder(o);
-
-          setTrackingForm({
-            status: "CONFIRMED",
-            message: "",
-            tracking_number: "",
-            carrier: "",
-            location: "",
-          });
-        }}
-        title="Update Tracking"
-        className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 p-2 rounded-lg transition-all"
-      >
-        <Eye size={18} />
-      </button>
-
-      {/* DELETE ORDER BUTTON */}
-
-      <button
-        onClick={() => handleDeleteOrder(o.order_id)}
-        title="Delete Order"
-        className="text-slate-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all"
-      >
-        <Trash2 size={18} />
-      </button>
-
-    </div>
-
-    {/* GST INVOICE ACTIONS */}
-
-    <InvoiceActions
-      orderId={o.order_id}
-      isAdmin={true}
-      isTestOrder={o.is_test_order !== false}
-      isPaid={o.status === "PAID"}
-    />
-
-  </div>
-
-</td>
+                          <td className="px-8 py-5 text-right">
+                            <div className="flex justify-end gap-2">
+                              <button type="button" onClick={() => handleEditClick(p)} title="Edit Product" className="text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 p-2 rounded-lg transition-all">
+                                <Edit3 size={18} />
+                              </button>
+                              <button type="button" onClick={() => handleDeleteProduct(p.id)} title="Delete Product" className="text-slate-400 hover:text-red-600 hover:bg-red-50 p-2 rounded-lg transition-all">
+                                <Trash2 size={18} />
+                              </button>
+                            </div>
+                          </td>
 
                         </tr>
                       );
