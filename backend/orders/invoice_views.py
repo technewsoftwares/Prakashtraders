@@ -1,3 +1,4 @@
+from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
 
 import base64
 import binascii
@@ -111,7 +112,7 @@ def stored_document(invoice):
 
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAdminUser])
+@permission_classes([IsAdministrator])
 def invoice_issue(request, order_id):
 
     from .invoice import issue_invoice
@@ -164,7 +165,7 @@ def invoice_issue(request, order_id):
 
 @api_view(["GET"])
 @authentication_classes([JWTAuthentication])
-@permission_classes([IsAuthenticated])
+@permission_classes([IsCustomerOrAdministrator])
 def invoice_download(request, order_id):
 
     order = visible_order(
