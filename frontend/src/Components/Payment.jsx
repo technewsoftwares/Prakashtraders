@@ -100,27 +100,133 @@ const totalMRP = cartItems.reduce(
   const shippingCharge = Number(activeCourier?.shipping_charge ?? 0);
   const totalPayable = subtotal + shippingCharge;
 
-  const validatePincode = async (pincode) => {
-    const requestId = ++pinRequest.current;
-    setIsPincodeValid(false);
-    setPinLoading(false);
-    setAddress(prev => ({...prev, pincode, city: "", district: "", state: ""}));
-    if (!/^[1-9][0-9]{5}$/.test(pincode)) return;
-    setPinLoading(true);
-    try {
-      const res = await fetch(`https://api.postalpincode.in/pincode/${pincode}`);
-      const data = await res.json();
-      if (requestId !== pinRequest.current) return;
-      const office = data?.[0]?.PostOffice?.[0];
-      if (data?.[0]?.Status !== "Success" || !office) return;
-      setAddress(prev => ({...prev, city: office.Block === "NA" ? office.Name : (office.Block || office.Name), district: office.District, state: office.State}));
-      setIsPincodeValid(true);
-    } catch {
-      if (requestId === pinRequest.current) setIsPincodeValid(false);
-    } finally {
-      if (requestId === pinRequest.current) setPinLoading(false);
+  
+const validatePincode = async (pincode) => {
+  const requestId = ++pinRequest.current;
+
+  setIsPincodeValid(false);
+  setPinLoading(false);
+
+  setAddress(prev => ({
+    ...prev,
+    pincode,
+    city: "",
+    district: "",
+    state: ""
+  }));
+
+  if (!/^[1-9][0-9]{5}$/.test(pincode)) {
+    return;
+  }
+
+  setPinLoading(true);
+
+  const urls = [
+    `https://www.pincodesinfo.in/api/pincode/${pincode}`,
+    `https://api.postalpincode.in/pincode/${pincode}`
+  ];
+
+  try {
+    for (const url of urls) {
+      const controller = new AbortController();
+
+      const timeout = setTimeout(
+        () => controller.abort(),
+        8000
+      );
+
+      try {
+        const response = await fetch(url, {
+          signal: controller.signal
+        });
+
+        if (!response.ok) continue;
+
+        const data = await response.json();
+
+        if (requestId !== pinRequest.current) {
+          return;
+        }
+
+        const offices = Array.isArray(data)
+          ? data[0]?.PostOffice
+          : data?.results;
+
+        if (!Array.isArray(offices)) continue;
+
+        const office = offices.find(item =>
+          String(
+            item.Pincode ?? item.pincode ?? ""
+          ) === pincode
+        );
+
+        if (!office) continue;
+
+        const city =
+          office.Block ||
+          office.block ||
+          office.city ||
+          office.Name ||
+          office.officename ||
+          office.office_name ||
+          office.name;
+
+        const district =
+          office.District || office.district;
+
+        const state =
+          office.State ||
+          office.state ||
+          office.statename ||
+          office.state_name;
+
+        if (!city || !district || !state) {
+          continue;
+        }
+
+        const validCity =
+          ["NA", "N/A"].includes(city.toUpperCase())
+            ? office.Name ||
+              office.officename ||
+              office.office_name ||
+              office.name
+            : city;
+
+        if (!validCity) continue;
+
+        setAddress(prev => ({
+          ...prev,
+          pincode,
+          city: validCity,
+          district,
+          state
+        }));
+
+        setIsPincodeValid(true);
+
+        return;
+
+      } catch (error) {
+        console.warn(
+          "PIN lookup failed:",
+          error.message
+        );
+      } finally {
+        clearTimeout(timeout);
+      }
     }
-  };
+
+    if (requestId === pinRequest.current) {
+      setIsPincodeValid(false);
+    }
+
+  } finally {
+    if (requestId === pinRequest.current) {
+      setPinLoading(false);
+    }
+  }
+};
+
 
   const checkDelivery = async () => {
     if (!isPincodeValid || shippingLoading || paymentLock.current) return;
