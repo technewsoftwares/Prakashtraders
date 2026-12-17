@@ -1160,3 +1160,99 @@ def shiprocket_serviceability(request):
             "success": False,
             "message": "Unable to check serviceability"
         }, status=500)
+
+# =====================================
+# CUSTOMER PINCODE VALIDATION
+# =====================================
+
+@api_view(["GET"])
+@authentication_classes([JWTAuthentication])
+@permission_classes([IsCustomer])
+def validate_pincode(request, pincode):
+
+    if not re.fullmatch(r"[1-9][0-9]{5}", pincode):
+        return Response({
+            "success": False,
+            "message": "Invalid PIN code"
+        }, status=400)
+
+    try:
+        response = requests.get(
+            f"https://www.pincodesinfo.in/api/pincode/{pincode}",
+            headers={"Accept": "application/json"},
+            timeout=10
+        )
+
+        response.raise_for_status()
+        data = response.json()
+
+        if not isinstance(data, dict):
+            raise ValueError("Invalid postal response")
+
+        results = data.get("results", [])
+
+        if not isinstance(results, list):
+            raise ValueError("Invalid postal records")
+
+        offices = [
+            office for office in results
+            if isinstance(office, dict)
+            and str(office.get("pincode")) == pincode
+        ]
+
+        if not offices:
+            return Response({
+                "success": False,
+                "message": "PIN code not found"
+            }, status=404)
+
+        # Prefer the main or sub post office
+        office = next(
+            (
+                item for item in offices
+                if str(item.get("office_name", "")).endswith(
+                    (" S.O", " H.O")
+                )
+            ),
+            offices[0]
+        )
+
+        city = (
+            office.get("taluk")
+            or office.get("office_name")
+            or ""
+        )
+
+        city = re.sub(
+            r"\s+(B\.O|S\.O|H\.O|P\.O)\.?$",
+            "",
+            city
+        ).strip()
+
+        district = str(
+            office.get("district") or ""
+        ).strip().title()
+
+        state = str(
+            office.get("state") or ""
+        ).strip().title()
+
+        if not city or not district or not state:
+            return Response({
+                "success": False,
+                "message": "Incomplete postal information"
+            }, status=503)
+
+        return Response({
+            "success": True,
+            "pincode": pincode,
+            "city": city,
+            "district": district,
+            "state": state
+        }, status=200)
+
+    except (requests.RequestException, ValueError, TypeError):
+        return Response({
+            "success": False,
+            "message": "PIN code verification temporarily unavailable"
+        }, status=503)
