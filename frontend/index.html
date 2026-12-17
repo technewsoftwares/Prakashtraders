@@ -1,6 +1,23 @@
+
 <!doctype html>
 <html lang="en">
 <head>
+
+  <!-- Google Analytics 4 -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-7WRQ4NTESJ"></script>
+
+  <script>
+    window.dataLayer = window.dataLayer || [];
+
+    function gtag() {
+      dataLayer.push(arguments);
+    }
+
+    gtag('js', new Date());
+    gtag('config', 'G-7WRQ4NTESJ');
+  </script>
+
+  <!-- SEO Meta Tags -->
   <meta name="title" content="Prakash Traders | Online Electronics Shopping | Buy Electronics Online">
   <meta name="description" content="Prakash Traders is your trusted online store for electronics. Buy mobiles, accessories, and electronic products online at best prices with fast delivery.">
   <meta name="keywords" content="Prakash Traders, online electronics store, buy electronics online, mobile accessories, electronic shop online">
@@ -34,62 +51,57 @@
   <!-- Elfsight Google Reviews -->
   <script src="https://elfsightcdn.com/platform.js" async></script>
 
-<style>
-  .whatsapp-float {
-    position: fixed;
-    width: 50px;
-    height: 50px;
-    bottom: 15px;
-    right: 15px;
+  <style>
+    .whatsapp-float {
+      position: fixed;
+      width: 50px;
+      height: 50px;
+      bottom: 15px;
+      right: 15px;
 
-    background: #25D366;
-    color: #fff;
+      background: #25D366;
+      color: #fff;
 
-    border-radius: 50%;
-    text-decoration: none;
+      border-radius: 50%;
+      text-decoration: none;
 
-    /* Perfectly center the WhatsApp icon */
-    display: flex;
-    align-items: center;
-    justify-content: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
 
-    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
-
-    z-index: 99999;
-
-    /* Blinking / pulse effect */
-    animation: whatsappPulse 1.5s infinite;
-  }
-
-  .whatsapp-float i {
-    /* No fixed font-size */
-    display: block;
-  }
-
-  .whatsapp-float:hover {
-    transform: scale(1.1);
-    background: #1ebe5d;
-  }
-
-  /* Blinking effect */
-  @keyframes whatsappPulse {
-    0% {
-      transform: scale(1);
       box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+
+      z-index: 99999;
+
+      animation: whatsappPulse 1.5s infinite;
     }
 
-    50% {
-      transform: scale(1.08);
-      box-shadow: 0 0 0 12px rgba(37, 211, 102, 0.25);
+    .whatsapp-float i {
+      display: block;
     }
 
-    100% {
-      transform: scale(1);
-      box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+    .whatsapp-float:hover {
+      transform: scale(1.1);
+      background: #1ebe5d;
     }
-  }
-</style>
 
+    @keyframes whatsappPulse {
+      0% {
+        transform: scale(1);
+        box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+      }
+
+      50% {
+        transform: scale(1.08);
+        box-shadow: 0 0 0 12px rgba(37, 211, 102, 0.25);
+      }
+
+      100% {
+        transform: scale(1);
+        box-shadow: 0 5px 15px rgba(0, 0, 0, 0.3);
+      }
+    }
+  </style>
 
 </head>
 
@@ -101,6 +113,7 @@
   <a href="https://wa.me/919663418188"
      class="whatsapp-float"
      target="_blank"
+     rel="noopener noreferrer"
      title="Chat with us on WhatsApp">
     <i class="fab fa-whatsapp"></i>
   </a>
