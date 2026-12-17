@@ -100,8 +100,8 @@ const totalMRP = cartItems.reduce(
   const shippingCharge = Number(activeCourier?.shipping_charge ?? 0);
   const totalPayable = subtotal + shippingCharge;
 
-  
-const validatePincode = async (pincode) => {
+  const validatePincode = async (pincode) => {
+
   const requestId = ++pinRequest.current;
 
   setIsPincodeValid(false);
@@ -121,110 +121,55 @@ const validatePincode = async (pincode) => {
 
   setPinLoading(true);
 
-  const urls = [
-    `https://www.pincodesinfo.in/api/pincode/${pincode}`,
-    `https://api.postalpincode.in/pincode/${pincode}`
-  ];
-
   try {
-    for (const url of urls) {
-      const controller = new AbortController();
 
-      const timeout = setTimeout(
-        () => controller.abort(),
-        8000
-      );
+    const response = await axiosInstance.get(
+      `/api/pincode/${pincode}/`,
+      { timeout: 20000 }
+    );
 
-      try {
-        const response = await fetch(url, {
-          signal: controller.signal
-        });
-
-        if (!response.ok) continue;
-
-        const data = await response.json();
-
-        if (requestId !== pinRequest.current) {
-          return;
-        }
-
-        const offices = Array.isArray(data)
-          ? data[0]?.PostOffice
-          : data?.results;
-
-        if (!Array.isArray(offices)) continue;
-
-        const office = offices.find(item =>
-          String(
-            item.Pincode ?? item.pincode ?? ""
-          ) === pincode
-        );
-
-        if (!office) continue;
-
-        const city =
-          office.Block ||
-          office.block ||
-          office.city ||
-          office.Name ||
-          office.officename ||
-          office.office_name ||
-          office.name;
-
-        const district =
-          office.District || office.district;
-
-        const state =
-          office.State ||
-          office.state ||
-          office.statename ||
-          office.state_name;
-
-        if (!city || !district || !state) {
-          continue;
-        }
-
-        const validCity =
-          ["NA", "N/A"].includes(city.toUpperCase())
-            ? office.Name ||
-              office.officename ||
-              office.office_name ||
-              office.name
-            : city;
-
-        if (!validCity) continue;
-
-        setAddress(prev => ({
-          ...prev,
-          pincode,
-          city: validCity,
-          district,
-          state
-        }));
-
-        setIsPincodeValid(true);
-
-        return;
-
-      } catch (error) {
-        console.warn(
-          "PIN lookup failed:",
-          error.message
-        );
-      } finally {
-        clearTimeout(timeout);
-      }
+    if (requestId !== pinRequest.current) {
+      return;
     }
+
+    const data = response.data;
+
+    if (
+      data.success !== true ||
+      String(data.pincode) !== pincode ||
+      !data.city ||
+      !data.district ||
+      !data.state
+    ) {
+      return;
+    }
+
+    setAddress(prev => ({
+      ...prev,
+      pincode,
+      city: data.city,
+      district: data.district,
+      state: data.state
+    }));
+
+    setIsPincodeValid(true);
+
+  } catch (error) {
+
+    console.error("PIN verification failed:", error);
 
     if (requestId === pinRequest.current) {
       setIsPincodeValid(false);
     }
 
   } finally {
+
     if (requestId === pinRequest.current) {
       setPinLoading(false);
     }
+
   }
+
 };
 
 
