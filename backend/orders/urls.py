@@ -4,6 +4,7 @@ from django.urls import path
 from .customer_shipping import customer_shipping_quote
 
 from .views import (
+    validate_pincode,
     create_order,
     verify_payment,
     payment_webhook,
@@ -159,6 +160,16 @@ urlpatterns = [
         "shipping/quote/",
         customer_shipping_quote,
         name="customer-shipping-quote"
+    ),
+
+        # ======================================
+    # PINCODE VALIDATION API
+    # ======================================
+
+    path(
+        "pincode/<str:pincode>/",
+        validate_pincode,
+        name="validate-pincode"
     ),
 
 ]
