@@ -131,31 +131,6 @@ def validate_order_items(request, items):
 @permission_classes([IsCustomer])
 def create_order(request):
 
-    from .billing_config import billing_status
-    from .shiprocket_views import live_enabled
-
-    if not billing_status()["ready"] or not live_enabled():
-
-        return JsonResponse({
-            "error": (
-                "Online ordering is temporarily unavailable. "
-                "Please contact Prakash Traders."
-            ),
-            "code": "CHECKOUT_DISABLED"
-        }, status=503)
-
-    # Keep checkout closed until the complete
-    # verified billing and fulfillment workflow
-    # has been approved.
-
-    return JsonResponse({
-        "error": (
-            "Online ordering is awaiting final "
-            "billing and fulfillment verification."
-        ),
-        "code": "CHECKOUT_DISABLED"
-    }, status=503)
-
     try:
         if not isinstance(request.data, dict):
             return JsonResponse({"error": "Invalid checkout data."}, status=400)
@@ -238,6 +213,68 @@ def create_order(request):
             "Content-Type": "application/json"
         }
 
+        response = requests.post(
+            "https://api.cashfree.com/pg/orders",
+            json=payload,
+            headers=headers,
+            timeout=30
+        )
+
+        print("CASHFREE STATUS:", response.status_code)
+
+        result = response.json()
+
+        if response.status_code not in (200, 201):
+            return JsonResponse({"error": "Cashfree could not create the payment session."}, status=502)
+
+        if not isinstance(result, dict) or not result.get("payment_session_id"):
+            return JsonResponse({"error": "Cashfree returned an invalid payment session."}, status=502)
+
+        
+        with db_transaction.atomic():
+            order = Order.objects.create(
+                user=request.user,
+                order_id=order_id,
+                cashfree_order_id=order_id,
+                name=data.get("name", ""),
+                mobile=data.get("mobile", ""),
+                email=(
+                    data.get("email")
+                    or request.user.email
+                    or ""
+                ),
+
+                address=data.get("address", ""),
+                city=data.get("city", ""),
+                district=data.get("district", ""),
+                state=data.get("state", ""),
+                pincode=data.get("pincode", ""),
+                product_subtotal=product_subtotal,
+                shipping_charge=shipping_charge,
+                selected_courier_id=str(selected_courier["courier_id"]),
+                selected_courier_name=selected_courier["courier_name"],
+                package_details=quote["package"],
+                total_amount=verified_amount,
+                status="PENDING"
+            )
+
+
+            OrderTracking.objects.create(
+                order=order,
+                status="ORDER_PLACED",
+                message="Your order has been placed successfully."
+            )
+
+            for item in items:
+                OrderItem.objects.create(
+                    order=order,
+                    billing_snapshot=item["billing_snapshot"],
+                    product_name=item.get("name", ""),
+                    product_image=item.get("image") or item.get("image_1"),
+                    price=item.get("price", 0),
+                    quantity=item.get("qty", 1),
+                )
+
         # ================= ADMIN EMAIL =================
         
         items_html = ""
@@ -284,64 +321,6 @@ def create_order(request):
         except Exception as email_error:
             print("⚠️ ADMIN EMAIL FAILED:", email_error)
             traceback.print_exc()       
-
-        response = requests.post(
-            "https://api.cashfree.com/pg/orders",
-            json=payload,
-            headers=headers,
-            timeout=30
-        )
-
-        print("CASHFREE STATUS:", response.status_code)
-
-        result = response.json()
-
-        if response.status_code not in (200, 201):
-            return JsonResponse(result, status=response.status_code)
-
-        
-        order = Order.objects.create(
-            user=request.user,
-            order_id=order_id,
-            cashfree_order_id=order_id,
-            name=data.get("name", ""),
-            mobile=data.get("mobile", ""),
-            email=(
-                data.get("email")
-                or request.user.email
-                or ""
-            ),
-
-            address=data.get("address", ""),
-            city=data.get("city", ""),
-            district=data.get("district", ""),
-            state=data.get("state", ""),
-            pincode=data.get("pincode", ""),
-            product_subtotal=product_subtotal,
-            shipping_charge=shipping_charge,
-            selected_courier_id=str(selected_courier["courier_id"]),
-            selected_courier_name=selected_courier["courier_name"],
-            package_details=quote["package"],
-            total_amount=verified_amount,
-            status="PENDING"
-        )
-
-
-        OrderTracking.objects.create(
-            order=order,
-            status="ORDER_PLACED",
-            message="Your order has been placed successfully."
-        )
-
-        for item in items:
-            OrderItem.objects.create(
-                order=order,
-                billing_snapshot=item["billing_snapshot"],
-                product_name=item.get("name", ""),
-                product_image=item.get("image") or item.get("image_1"),
-                price=item.get("price", 0),
-                quantity=item.get("qty", 1),
-            )
 
         return JsonResponse({
             "order_id": order_id,
