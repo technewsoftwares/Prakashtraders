@@ -1,8 +1,8 @@
-from accounts.permissions import IsCustomer, IsAdministrator, IsCustomerOrAdministrator
-
 import math
 
 from decimal import Decimal, InvalidOperation
+
+from accounts.permissions import IsCustomer
 
 from rest_framework import serializers
 from rest_framework.decorators import (
@@ -10,7 +10,6 @@ from rest_framework.decorators import (
     authentication_classes,
     permission_classes,
 )
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.authentication import (
     JWTAuthentication,
@@ -20,15 +19,32 @@ from products.models import Product
 from .shiprocket import check_serviceability
 
 
+# ==========================================
+# FREE DELIVERY CONFIGURATION
+# ==========================================
+
+CUSTOMER_DELIVERY_CHARGE = Decimal("0.00")
+
+
+# ==========================================
+# SHIPPING ITEM SERIALIZER
+# ==========================================
+
 class ShippingItemSerializer(serializers.Serializer):
 
-    id = serializers.IntegerField(min_value=1)
+    id = serializers.IntegerField(
+        min_value=1
+    )
 
     qty = serializers.IntegerField(
         min_value=1,
         max_value=100,
     )
 
+
+# ==========================================
+# SHIPPING QUOTE SERIALIZER
+# ==========================================
 
 class ShippingQuoteSerializer(serializers.Serializer):
 
@@ -43,6 +59,10 @@ class ShippingQuoteSerializer(serializers.Serializer):
     )
 
 
+# ==========================================
+# ACTUAL SHIPROCKET SHIPPING CALCULATION
+# ==========================================
+
 def calculate_shipping(pincode, items):
 
     quantities = {}
@@ -56,13 +76,15 @@ def calculate_shipping(pincode, items):
             + item["qty"]
         )
 
-    # Single-package shipping restriction
+    # ======================================
+    # SINGLE PACKAGE RESTRICTION
+    # ======================================
 
     if sum(quantities.values()) != 1:
 
         raise ValueError(
-            "Contact Prakash Traders for a "
-            "multi-item shipping quotation."
+            "Contact Prakash Traders for "
+            "multi-item delivery."
         )
 
     subtotal = Decimal("0.00")
@@ -76,7 +98,9 @@ def calculate_shipping(pincode, items):
             is_active=True,
         ).first()
 
+        # ==================================
         # PRODUCT AVAILABILITY
+        # ==================================
 
         if not product:
 
@@ -84,7 +108,9 @@ def calculate_shipping(pincode, items):
                 "Product unavailable."
             )
 
+        # ==================================
         # STOCK VALIDATION
+        # ==================================
 
         if product.stock < quantity:
 
@@ -92,10 +118,13 @@ def calculate_shipping(pincode, items):
                 "Insufficient stock."
             )
 
-        # PRICE VALIDATION
+        # ==================================
+        # PRODUCT PRICE VALIDATION
+        # ==================================
 
         if (
-            not product.price.is_finite()
+            product.price is None
+            or not product.price.is_finite()
             or product.price <= 0
         ):
 
@@ -103,7 +132,9 @@ def calculate_shipping(pincode, items):
                 "Invalid product price."
             )
 
+        # ==================================
         # SHIPPING DIMENSIONS VERIFICATION
+        # ==================================
 
         if not product.shipping_dimensions_verified:
 
@@ -114,7 +145,9 @@ def calculate_shipping(pincode, items):
                 "for delivery assistance."
             )
 
+        # ==================================
         # ACTUAL PACKAGE MEASUREMENTS
+        # ==================================
 
         try:
 
@@ -135,10 +168,13 @@ def calculate_shipping(pincode, items):
                 "Package measurements are unavailable."
             )
 
-        # VALIDATE ALL MEASUREMENTS
+        # ==================================
+        # VALIDATE PACKAGE MEASUREMENTS
+        # ==================================
 
         if any(
-            not math.isfinite(value) or value <= 0
+            not math.isfinite(value)
+            or value <= 0
             for value in package.values()
         ):
 
@@ -149,20 +185,57 @@ def calculate_shipping(pincode, items):
 
         subtotal += product.price * quantity
 
+    # ======================================
     # SHIPROCKET SERVICEABILITY
+    # ======================================
 
     result = check_serviceability(
+
         delivery_pincode=pincode,
+
         weight=package["weight"],
+
         length=package["length"],
+
         breadth=package["breadth"],
+
         height=package["height"],
+
         cod=0,
+
     )
+
+    # ======================================
+    # VALIDATE SHIPROCKET RESPONSE
+    # ======================================
+
+    if not isinstance(result, dict):
+
+        raise RuntimeError(
+            "Invalid Shiprocket response."
+        )
+
+    available_couriers = result.get(
+        "available_couriers",
+        []
+    )
+
+    if not isinstance(available_couriers, list):
+
+        raise RuntimeError(
+            "Invalid courier information."
+        )
 
     couriers = []
 
-    for courier in result["available_couriers"]:
+    # ======================================
+    # ACTUAL COURIER CHARGES
+    # ======================================
+
+    for courier in available_couriers:
+
+        if not isinstance(courier, dict):
+            continue
 
         try:
 
@@ -191,12 +264,17 @@ def calculate_shipping(pincode, items):
 
             continue
 
+        if not courier.get("courier_name"):
+
+            continue
+
         couriers.append({
 
             "courier_id": courier["courier_id"],
 
             "courier_name": courier["courier_name"],
 
+            # Actual courier cost for internal use
             "shipping_charge": str(charge),
 
             "estimated_delivery_days": courier.get(
@@ -213,13 +291,21 @@ def calculate_shipping(pincode, items):
 
         })
 
-    # SORT COURIERS BY SHIPPING CHARGE
+    # ======================================
+    # SORT COURIERS BY ACTUAL SHIPPING COST
+    # ======================================
 
     couriers.sort(
+
         key=lambda courier: Decimal(
             courier["shipping_charge"]
         )
+
     )
+
+    # ======================================
+    # INTERNAL SHIPPING RESULT
+    # ======================================
 
     return {
 
@@ -236,6 +322,10 @@ def calculate_shipping(pincode, items):
     }
 
 
+# ==========================================
+# CUSTOMER FREE DELIVERY QUOTE API
+# ==========================================
+
 @api_view(["POST"])
 @authentication_classes([JWTAuthentication])
 @permission_classes([IsCustomer])
@@ -251,12 +341,104 @@ def customer_shipping_quote(request):
 
     try:
 
+        # ==================================
+        # VERIFY DELIVERY AVAILABILITY
+        # ==================================
+
         result = calculate_shipping(
+
             serializer.validated_data["pincode"],
+
             serializer.validated_data["items"],
+
         )
 
-        return Response(result)
+        customer_couriers = []
+
+        product_subtotal = Decimal(
+            result["product_subtotal"]
+        )
+
+        # ==================================
+        # CUSTOMER PAYS PRODUCT PRICE ONLY
+        # ==================================
+
+        total_payable = (
+            product_subtotal
+            + CUSTOMER_DELIVERY_CHARGE
+        )
+
+        # ==================================
+        # PROVIDE FREE DELIVERY
+        # ==================================
+
+        for courier in result["available_couriers"]:
+
+            customer_couriers.append({
+
+                "courier_id": courier["courier_id"],
+
+                "courier_name": courier["courier_name"],
+
+                # Customer delivery charge is zero
+                "shipping_charge": str(
+                    CUSTOMER_DELIVERY_CHARGE
+                ),
+
+                "estimated_delivery_days": courier.get(
+                    "estimated_delivery_days"
+                ),
+
+                "estimated_delivery_date": courier.get(
+                    "estimated_delivery_date"
+                ),
+
+                # Product selling price only
+                "total_payable": str(
+                    total_payable
+                ),
+
+                "free_delivery": True,
+
+            })
+
+        # ==================================
+        # CUSTOMER RESPONSE
+        # ==================================
+
+        return Response({
+
+            "serviceable": bool(
+                customer_couriers
+            ),
+
+            "pincode": result["pincode"],
+
+            "product_subtotal": str(
+                product_subtotal
+            ),
+
+            "package": result["package"],
+
+            "shipping_charge": str(
+                CUSTOMER_DELIVERY_CHARGE
+            ),
+
+            "total_payable": str(
+                total_payable
+            ),
+
+            "free_delivery": True,
+
+            "available_couriers": customer_couriers,
+
+            "message": (
+                "Free delivery available."
+                if customer_couriers
+                else "Delivery is unavailable for this PIN code."
+            ),
+
+        }, status=200)
 
     except ValueError as error:
 
@@ -271,8 +453,8 @@ def customer_shipping_quote(request):
         return Response({
 
             "error": (
-                "Shipping service temporarily unavailable."
+                "Delivery service temporarily unavailable. "
+                "Please try again."
             )
 
         }, status=503)
-
