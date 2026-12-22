@@ -116,7 +116,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 CORS_ALLOWED_ORIGINS = [
     "https://www.prakashtraders.com",
     "https://prakashtraders.com",
-    "https://prakashtraders-frontend.onrender.com",
+    "https://prakashtraders-frontend-hqcv.onrender.com",
     "https://prakashtraders-dq06.onrender.com",
     "https://prakashtraders-cclu.onrender.com",
 ]
@@ -201,9 +201,8 @@ CSRF_TRUSTED_ORIGINS = [
     "https://www.prakashtraders.com",
     "https://prakashtraders.com",
     
-    "https://prakashtraders-frontend.onrender.com",
-     "https://prakashtraders-dq06.onrender.com",
-    "https://prakashtraders-cclu.onrender.com",
+    "https://prakashtraders-frontend-hqcv.onrender.com",
+    "https://prakashtraders-backend-m7wf.onrender.com",
 ]
 
 CORS_ALLOW_HEADERS = [
@@ -217,7 +216,7 @@ CASHFREE_CLIENT_ID = os.getenv("CASHFREE_CLIENT_ID")
 CASHFREE_CLIENT_SECRET = os.getenv("CASHFREE_CLIENT_SECRET")
 CASHFREE_ENV = os.getenv("CASHFREE_ENV", "PRODUCTION")
 
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", ".onrender.com", "api.prakashtraders.com"]
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", ".onrender.com", "prakashtraders-backend-m7wf.onrender.com", "api.prakashtraders.com"]
 DEBUG = os.getenv("DEBUG", "False") == "True"
 
 
