@@ -224,11 +224,11 @@ def payment_is_valid(order, require_approval=True):
             status="CANCELLED"
         ).exists()
 
-        and order.total_amount > Decimal("1.00")
+        and order.total_amount >= Decimal("1.00")
 
         and order.product_subtotal is not None
 
-        and order.product_subtotal > Decimal("1.00")
+        and order.product_subtotal >= Decimal("1.00")
 
         # Historical protected test orders
 
