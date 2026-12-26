@@ -525,7 +525,7 @@ const Payment = () => {
 
   const paymentAmountAllowed =
     Number.isFinite(totalPayable) &&
-    totalPayable > 1;
+    totalPayable >= 1;
 
   const canProceedToPay =
     isFormValid &&
