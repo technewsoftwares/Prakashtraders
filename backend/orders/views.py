@@ -1,3 +1,4 @@
+import os
 import hmac
 import hashlib
 import base64
@@ -24,7 +25,6 @@ from accounts.permissions import (
 )
 
 from accounts.brevo import send_brevo_email
-
 from products.models import Product
 
 from rest_framework import serializers
@@ -79,20 +79,29 @@ def validate_order_items(request, items):
         product_id = str(item.get("id", ""))
         quantity = str(item.get("qty", 1))
 
-        if not product_id.isascii() or not product_id.isdigit():
+        if (
+            not product_id.isascii()
+            or not product_id.isdigit()
+        ):
             raise ValueError("Invalid product ID.")
 
-        if not quantity.isascii() or not quantity.isdigit():
+        if (
+            not quantity.isascii()
+            or not quantity.isdigit()
+        ):
             raise ValueError("Invalid quantity.")
 
         product_id = int(product_id)
         quantity = int(quantity)
 
         if product_id <= 0 or quantity <= 0:
-            raise ValueError("Invalid product or quantity.")
+            raise ValueError(
+                "Invalid product or quantity."
+            )
 
         quantities[product_id] = (
-            quantities.get(product_id, 0) + quantity
+            quantities.get(product_id, 0)
+            + quantity
         )
 
     verified_items = []
@@ -102,11 +111,13 @@ def validate_order_items(request, items):
 
         product = Product.objects.filter(
             id=product_id,
-            is_active=True
+            is_active=True,
         ).first()
 
         if not product:
-            raise ValueError("Product is not available.")
+            raise ValueError(
+                "Product is not available."
+            )
 
         if product.stock < quantity:
             raise ValueError(
@@ -118,7 +129,9 @@ def validate_order_items(request, items):
             or not product.price.is_finite()
             or product.price <= 0
         ):
-            raise ValueError("Invalid product price.")
+            raise ValueError(
+                "Invalid product price."
+            )
 
         image_url = None
 
@@ -131,25 +144,20 @@ def validate_order_items(request, items):
         ]:
 
             if image:
-
                 image_url = request.build_absolute_uri(
                     image.url
                 )
-
                 break
 
-        total_amount += product.price * quantity
+        total_amount += (
+            product.price * quantity
+        )
 
         verified_items.append({
-
             "id": product.id,
-
             "name": product.name,
-
             "price": product.price,
-
             "qty": quantity,
-
             "image": image_url,
 
             "billing_snapshot": {
@@ -158,20 +166,60 @@ def validate_order_items(request, items):
                 "product_id": product.pk,
                 "sku": product.sku,
                 "hsn_code": product.hsn_code,
+
                 "gst_rate": (
                     str(product.gst_rate)
                     if product.gst_rate is not None
                     else None
                 ),
+
                 "pricing": None,
                 "supply": None,
                 "unit_price": str(product.price),
                 "quantity": quantity,
             },
-
         })
 
     return verified_items, total_amount
+
+
+# ==========================================
+# AUTHORIZED ₹1 TEST PAYMENT
+# ==========================================
+
+def is_authorized_test_payment(
+    request,
+    items,
+    product_subtotal
+):
+
+    enabled = os.getenv(
+        "PAYMENT_TEST_ENABLED",
+        "false"
+    ).strip().lower() == "true"
+
+    user_id = os.getenv(
+        "PAYMENT_TEST_USER_ID",
+        ""
+    ).strip()
+
+    product_id = os.getenv(
+        "PAYMENT_TEST_PRODUCT_ID",
+        ""
+    ).strip()
+
+    return (
+        enabled
+        and request.user.is_authenticated
+        and bool(user_id)
+        and bool(product_id)
+        and str(request.user.pk) == user_id
+        and len(items) == 1
+        and str(items[0]["id"]) == product_id
+        and items[0]["qty"] == 1
+        and items[0]["price"] == Decimal("1.00")
+        and product_subtotal == Decimal("1.00")
+    )
 
 
 # ==========================================
@@ -186,7 +234,6 @@ def create_order(request):
     try:
 
         if not isinstance(request.data, dict):
-
             return JsonResponse({
                 "error": "Invalid checkout data."
             }, status=400)
@@ -198,24 +245,20 @@ def create_order(request):
         # ==================================
 
         for field, minimum, maximum in (
-
             ("name", 3, 100),
-
             ("address", 10, 1000),
-
             ("city", 2, 100),
-
             ("district", 2, 100),
-
             ("state", 2, 100),
-
         ):
 
             value = data.get(field)
 
             if (
                 not isinstance(value, str)
-                or not minimum <= len(value.strip()) <= maximum
+                or not minimum <= len(
+                    value.strip()
+                ) <= maximum
             ):
 
                 return JsonResponse({
@@ -239,7 +282,10 @@ def create_order(request):
         ):
 
             return JsonResponse({
-                "error": "Enter a valid 10-digit Indian mobile number."
+                "error": (
+                    "Enter a valid 10-digit "
+                    "Indian mobile number."
+                )
             }, status=400)
 
         data["mobile"] = mobile.strip()
@@ -248,7 +294,10 @@ def create_order(request):
         # VALIDATE EMAIL
         # ==================================
 
-        email = data.get("email") or request.user.email
+        email = (
+            data.get("email")
+            or request.user.email
+        )
 
         try:
 
@@ -257,14 +306,18 @@ def create_order(request):
                 or len(email.strip()) > 254
             ):
 
-                raise ValidationError("Invalid email")
+                raise ValidationError(
+                    "Invalid email"
+                )
 
             validate_email(email.strip())
 
         except ValidationError:
 
             return JsonResponse({
-                "error": "Enter a valid email address."
+                "error": (
+                    "Enter a valid email address."
+                )
             }, status=400)
 
         data["email"] = email.strip()
@@ -276,15 +329,10 @@ def create_order(request):
         try:
 
             serializer = ShippingQuoteSerializer(
-
                 data={
-
                     "pincode": data.get("pincode"),
-
                     "items": data.get("items", []),
-
                 }
-
             )
 
             if not serializer.is_valid():
@@ -293,50 +341,70 @@ def create_order(request):
                     "error": "Invalid shipping details."
                 }, status=400)
 
-            shipping_input = serializer.validated_data
-
-            items, product_subtotal = validate_order_items(
-
-                request,
-
-                shipping_input["items"],
-
+            shipping_input = (
+                serializer.validated_data
             )
 
-            # Prevent purchasing test-priced products
-
-            if product_subtotal <= Decimal("1.00"):
-
-                raise ValueError(
-                    "Test-priced products cannot be purchased."
+            items, product_subtotal = (
+                validate_order_items(
+                    request,
+                    shipping_input["items"],
                 )
+            )
 
-            # Verify actual Shiprocket delivery availability
+            # ==================================
+            # CONTROLLED TEST PAYMENT
+            # ==================================
+
+            is_test_payment = (
+                is_authorized_test_payment(
+                    request,
+                    items,
+                    product_subtotal,
+                )
+            )
+
+            contains_test_price = any(
+                item["price"] <= Decimal("1.00")
+                for item in items
+            )
+
+            if (
+                contains_test_price
+                or product_subtotal <= Decimal("1.00")
+            ) and not is_test_payment:
+
+                return JsonResponse({
+                    "error": (
+                        "This product is restricted to "
+                        "authorized payment testing."
+                    ),
+
+                    "code": "TEST_PAYMENT_RESTRICTED",
+
+                }, status=403)
+
+            # ==================================
+            # VERIFY SHIPROCKET DELIVERY
+            # ==================================
 
             quote = calculate_shipping(
-
                 shipping_input["pincode"],
-
                 shipping_input["items"],
-
             )
 
             selected_courier = next(
-
                 (
-
                     courier
 
-                    for courier in quote["available_couriers"]
+                    for courier in quote[
+                        "available_couriers"
+                    ]
 
-                    if str(courier["courier_id"]) == str(
-                        data.get("courier_id", "")
-                    )
-
+                    if str(courier["courier_id"])
+                    == str(data.get("courier_id", ""))
                 ),
-
-                None
-
+                None,
             )
 
             if not selected_courier:
@@ -345,18 +413,17 @@ def create_order(request):
                     "Please select an available courier."
                 )
 
-            # Verify product price has not changed
-
             if Decimal(
                 quote["product_subtotal"]
             ) != product_subtotal:
 
                 raise ValueError(
-                    "Product price changed. Refresh checkout."
+                    "Product price changed. "
+                    "Refresh checkout."
                 )
 
             # ==================================
-            # ACTUAL MERCHANT COURIER COST
+            # MERCHANT COURIER COST
             # ==================================
 
             merchant_courier_cost = Decimal(
@@ -364,10 +431,12 @@ def create_order(request):
             )
 
             # ==================================
-            # FREE DELIVERY FOR CUSTOMERS
+            # CUSTOMER FREE DELIVERY
             # ==================================
 
-            shipping_charge = CUSTOMER_DELIVERY_CHARGE
+            shipping_charge = (
+                CUSTOMER_DELIVERY_CHARGE
+            )
 
             verified_amount = (
                 product_subtotal
@@ -375,7 +444,7 @@ def create_order(request):
             )
 
             # ==================================
-            # VERIFY CUSTOMER PAYMENT AMOUNT
+            # VERIFY CUSTOMER PAYMENT
             # ==================================
 
             submitted_amount = Decimal(
@@ -391,7 +460,8 @@ def create_order(request):
 
                     "error": (
                         "Product price changed. "
-                        "Refresh checkout and check delivery again."
+                        "Refresh checkout and check "
+                        "delivery again."
                     ),
 
                     "verified_amount": str(
@@ -400,7 +470,9 @@ def create_order(request):
 
                 }, status=400)
 
-            if verified_amount > Decimal("99999999.99"):
+            if verified_amount > Decimal(
+                "99999999.99"
+            ):
 
                 raise ValueError(
                     "Order amount exceeds limit."
@@ -421,18 +493,19 @@ def create_order(request):
         except RuntimeError:
 
             return JsonResponse({
-
                 "error": (
-                    "Unable to verify delivery availability."
+                    "Unable to verify "
+                    "delivery availability."
                 )
-
             }, status=503)
 
         # ==================================
         # GENERATE ORDER ID
         # ==================================
 
-        order_id = f"ORD_{uuid.uuid4().hex[:10]}"
+        order_id = (
+            f"ORD_{uuid.uuid4().hex[:10]}"
+        )
 
         # ==================================
         # CASHFREE PAYMENT PAYLOAD
@@ -464,29 +537,31 @@ def create_order(request):
                     "mobile",
                     ""
                 ),
-
             },
 
             "order_meta": {
 
                 "notify_url": (
-                    "https://backend-yprm.onrender.com/api/webhook/"
+                    "https://prakashtraders-backend-m7wf.onrender.com"
+                    "/api/webhook/"
                 ),
 
             },
-
         }
 
         headers = {
 
-            "x-client-id": settings.CASHFREE_CLIENT_ID,
+            "x-client-id":
+                settings.CASHFREE_CLIENT_ID,
 
-            "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
+            "x-client-secret":
+                settings.CASHFREE_CLIENT_SECRET,
 
-            "x-api-version": "2023-08-01",
+            "x-api-version":
+                "2023-08-01",
 
-            "Content-Type": "application/json",
-
+            "Content-Type":
+                "application/json",
         }
 
         # ==================================
@@ -494,15 +569,10 @@ def create_order(request):
         # ==================================
 
         response = requests.post(
-
             "https://api.cashfree.com/pg/orders",
-
             json=payload,
-
             headers=headers,
-
             timeout=30,
-
         )
 
         print(
@@ -515,11 +585,10 @@ def create_order(request):
         if response.status_code not in (200, 201):
 
             return JsonResponse({
-
                 "error": (
-                    "Cashfree could not create the payment session."
+                    "Cashfree could not create "
+                    "the payment session."
                 )
-
             }, status=502)
 
         if (
@@ -528,11 +597,10 @@ def create_order(request):
         ):
 
             return JsonResponse({
-
                 "error": (
-                    "Cashfree returned an invalid payment session."
+                    "Cashfree returned an invalid "
+                    "payment session."
                 )
-
             }, status=502)
 
         # ==================================
@@ -571,8 +639,6 @@ def create_order(request):
 
                 product_subtotal=product_subtotal,
 
-                # Customer delivery charge is zero
-
                 shipping_charge=shipping_charge,
 
                 selected_courier_id=str(
@@ -589,6 +655,13 @@ def create_order(request):
 
                 status="PENDING",
 
+                # Protect authorized test orders
+                # from live shipment creation.
+
+                is_test_order=is_test_payment,
+
+                fulfillment_approved=False,
+
             )
 
             # ==================================
@@ -596,15 +669,12 @@ def create_order(request):
             # ==================================
 
             OrderTracking.objects.create(
-
                 order=order,
-
                 status="ORDER_PLACED",
-
                 message=(
-                    "Your order has been placed successfully."
+                    "Your order has been "
+                    "placed successfully."
                 ),
-
             )
 
             # ==================================
@@ -617,9 +687,13 @@ def create_order(request):
 
                     order=order,
 
-                    billing_snapshot=item["billing_snapshot"],
+                    billing_snapshot=(
+                        item["billing_snapshot"]
+                    ),
 
-                    product_name=item.get("name", ""),
+                    product_name=item.get(
+                        "name", ""
+                    ),
 
                     product_image=(
                         item.get("image")
@@ -641,16 +715,22 @@ def create_order(request):
         for item in items:
 
             items_html += f"""
-                • {escape(str(item.get('name', '')))}<br>
-                Qty: {item.get('qty', 1)}<br>
-                Price: ₹{item.get('price')}<br><br>
+                • {escape(str(item.get('name', '')))}
+                <br>
+
+                Qty: {item.get('qty', 1)}
+                <br>
+
+                Price: ₹{item.get('price')}
+                <br><br>
             """
 
         admin_message = f"""
 
         <h2>New Order Received</h2>
 
-        <b>Order ID:</b> {escape(order_id)}<br>
+        <b>Order ID:</b>
+        {escape(order_id)}<br>
 
         <b>Name:</b>
         {escape(str(data.get("name", "")))}<br>
@@ -664,13 +744,9 @@ def create_order(request):
         <b>Address:</b><br>
 
         {escape(str(data.get("address", "")))}<br>
-
         {escape(str(data.get("city", "")))}<br>
-
         {escape(str(data.get("district", "")))}<br>
-
         {escape(str(data.get("state", "")))}<br>
-
         {escape(str(shipping_input["pincode"]))}<br><br>
 
         <h3>Products</h3>
@@ -704,38 +780,39 @@ def create_order(request):
         try:
 
             send_brevo_email(
-
                 to_email="sathishns1011@gmail.com",
-
                 subject="New Order Received",
-
                 message=admin_message,
-
             )
 
-            print("ADMIN EMAIL SENT SUCCESSFULLY")
+            print(
+                "ADMIN EMAIL SENT SUCCESSFULLY"
+            )
 
         except Exception:
 
             print("ADMIN EMAIL FAILED")
-
             traceback.print_exc()
 
         # ==================================
-        # RETURN PAYMENT SESSION
+        # RETURN CASHFREE SESSION
         # ==================================
 
         return JsonResponse({
 
             "order_id": order_id,
 
-            "payment_session_id": result["payment_session_id"],
+            "payment_session_id":
+                result["payment_session_id"],
 
-            "product_subtotal": str(product_subtotal),
+            "product_subtotal":
+                str(product_subtotal),
 
-            "shipping_charge": str(shipping_charge),
+            "shipping_charge":
+                str(shipping_charge),
 
-            "total_amount": str(verified_amount),
+            "total_amount":
+                str(verified_amount),
 
             "free_delivery": True,
 
@@ -746,29 +823,33 @@ def create_order(request):
         traceback.print_exc()
 
         return JsonResponse({
-
-            "error": "Payment service temporarily unavailable."
-
+            "error": (
+                "Payment service temporarily "
+                "unavailable."
+            )
         }, status=503)
 
     except Exception:
 
         print("CREATE ORDER ERROR")
-
         traceback.print_exc()
 
         return JsonResponse({
-
-            "error": "Unable to create order. Please try again."
-
+            "error": (
+                "Unable to create order. "
+                "Please try again."
+            )
         }, status=500)
 
 
 # ==========================================
-# PAYMENT CONFIRMATION EMAILS
+# PAYMENT CONFIRMATION EMAIL
 # ==========================================
 
-def send_payment_confirmation_emails(order, transaction_id):
+def send_payment_confirmation_emails(
+    order,
+    transaction_id
+):
 
     customer_email = (
         order.user.email.strip()
@@ -780,24 +861,28 @@ def send_payment_confirmation_emails(order, transaction_id):
 
     for item in order.items.all():
 
-        item_rows.append(
+        item_rows.append(f"""
 
-            f"""
             <tr>
-                <td>{escape(item.product_name)}</td>
-                <td>{item.quantity}</td>
-                <td>₹{item.price}</td>
-            </tr>
-            """
+                <td>
+                    {escape(item.product_name)}
+                </td>
 
-        )
+                <td>
+                    {item.quantity}
+                </td>
+
+                <td>
+                    ₹{item.price}
+                </td>
+            </tr>
+
+        """)
 
     items_html = (
         "".join(item_rows)
         or "<tr><td colspan='3'>No items found</td></tr>"
     )
-
-    # Preserve the actual delivery charge of historical orders
 
     delivery_display = (
         "FREE DELIVERY"
@@ -808,12 +893,14 @@ def send_payment_confirmation_emails(order, transaction_id):
     message = f"""
 
     <html>
-
     <body>
 
         <h2>Payment Successful!</h2>
 
-        <p>Your payment has been successfully received.</p>
+        <p>
+            Your payment has been
+            successfully received.
+        </p>
 
         <h3>Order Details</h3>
 
@@ -842,23 +929,15 @@ def send_payment_confirmation_emails(order, transaction_id):
         <table border="1" cellpadding="8" cellspacing="0">
 
             <thead>
-
                 <tr>
-
                     <th>Product</th>
-
                     <th>Quantity</th>
-
                     <th>Price</th>
-
                 </tr>
-
             </thead>
 
             <tbody>
-
                 {items_html}
-
             </tbody>
 
         </table>
@@ -870,10 +949,12 @@ def send_payment_confirmation_emails(order, transaction_id):
 
         <h3>Total Paid: ₹{order.total_amount}</h3>
 
-        <p>Thank you for shopping with Prakash Traders!</p>
+        <p>
+            Thank you for shopping with
+            Prakash Traders!
+        </p>
 
     </body>
-
     </html>
 
     """
@@ -883,20 +964,23 @@ def send_payment_confirmation_emails(order, transaction_id):
         try:
 
             send_brevo_email(
-
                 to_email=customer_email,
-
-                subject="Payment Successful - Prakash Traders",
-
+                subject=(
+                    "Payment Successful - "
+                    "Prakash Traders"
+                ),
                 message=message,
-
             )
 
-            print("CUSTOMER PAYMENT EMAIL SENT")
+            print(
+                "CUSTOMER PAYMENT EMAIL SENT"
+            )
 
         except Exception:
 
-            print("CUSTOMER PAYMENT EMAIL FAILED")
+            print(
+                "CUSTOMER PAYMENT EMAIL FAILED"
+            )
 
             traceback.print_exc()
 
@@ -907,13 +991,9 @@ def send_payment_confirmation_emails(order, transaction_id):
     try:
 
         send_brevo_email(
-
             to_email="sathishns1011@gmail.com",
-
             subject="Payment Received - New Paid Order",
-
             message=message,
-
         )
 
         print("ADMIN PAYMENT EMAIL SENT")
@@ -921,7 +1001,6 @@ def send_payment_confirmation_emails(order, transaction_id):
     except Exception:
 
         print("ADMIN PAYMENT EMAIL FAILED")
-
         traceback.print_exc()
 
 
@@ -946,13 +1025,9 @@ def process_successful_payment(
     with db_transaction.atomic():
 
         order = (
-
             Order.objects.select_for_update()
-
             .select_related("user")
-
             .get(order_id=order_id)
-
         )
 
         existing_transaction = (
@@ -962,17 +1037,16 @@ def process_successful_payment(
         )
 
         already_paid = (
-
             order.status == "PAID"
 
             or (
 
                 existing_transaction is not None
 
-                and existing_transaction.status == "PAID"
+                and existing_transaction.status
+                == "PAID"
 
             )
-
         )
 
         # ==================================
@@ -991,19 +1065,24 @@ def process_successful_payment(
             ValueError,
         ):
 
-            raise ValueError("Invalid payment amount")
+            raise ValueError(
+                "Invalid payment amount"
+            )
 
         if (
             not payment_amount.is_finite()
             or payment_amount <= 0
         ):
 
-            raise ValueError("Invalid payment amount")
+            raise ValueError(
+                "Invalid payment amount"
+            )
 
         if payment_amount != order.total_amount:
 
             raise ValueError(
-                "Payment amount does not match order total"
+                "Payment amount does not "
+                "match order total"
             )
 
         # ==================================
@@ -1012,42 +1091,37 @@ def process_successful_payment(
 
         if existing_transaction:
 
-            existing_transaction.transaction_id = str(
-                payment_id
+            existing_transaction.transaction_id = (
+                str(payment_id)
             )
 
-            existing_transaction.amount = payment_amount
+            existing_transaction.amount = (
+                payment_amount
+            )
 
             existing_transaction.status = "PAID"
 
             existing_transaction.save(
-
                 update_fields=[
-
                     "transaction_id",
-
                     "amount",
-
                     "status",
-
                 ]
-
             )
 
-            transaction_obj = existing_transaction
+            transaction_obj = (
+                existing_transaction
+            )
 
         else:
 
-            transaction_obj = Transaction.objects.create(
-
-                order=order,
-
-                transaction_id=str(payment_id),
-
-                amount=payment_amount,
-
-                status="PAID",
-
+            transaction_obj = (
+                Transaction.objects.create(
+                    order=order,
+                    transaction_id=str(payment_id),
+                    amount=payment_amount,
+                    status="PAID",
+                )
             )
 
         # ==================================
@@ -1064,19 +1138,21 @@ def process_successful_payment(
 
         should_send_email = not already_paid
 
-    # Send emails only on first successful payment
+    # Send confirmation only after the first
+    # successful payment transition.
 
     if should_send_email:
 
         send_payment_confirmation_emails(
-
             order=order,
-
-            transaction_id=transaction_obj.transaction_id,
-
+            transaction_id=(
+                transaction_obj.transaction_id
+            ),
         )
 
-    # No automatic Shiprocket shipment creation
+    # ==================================
+    # NO AUTOMATIC SHIPROCKET SHIPMENT
+    # ==================================
 
     return order, transaction_obj
 
@@ -1099,45 +1175,40 @@ def verify_payment(request):
         if not order_id:
 
             return JsonResponse({
-
                 "error": "Order ID required"
-
             }, status=400)
 
-        # Customer must own the requested order
+        # Verify order ownership.
 
         if not Order.objects.filter(
-
             order_id=order_id,
-
             user=request.user,
-
         ).exists():
 
             return JsonResponse({
-
                 "error": "Order not found"
-
             }, status=404)
 
         headers = {
 
-            "x-client-id": settings.CASHFREE_CLIENT_ID,
+            "x-client-id":
+                settings.CASHFREE_CLIENT_ID,
 
-            "x-client-secret": settings.CASHFREE_CLIENT_SECRET,
+            "x-client-secret":
+                settings.CASHFREE_CLIENT_SECRET,
 
-            "x-api-version": "2023-08-01",
+            "x-api-version":
+                "2023-08-01",
 
         }
 
         response = requests.get(
-
-            f"https://api.cashfree.com/pg/orders/{order_id}/payments",
-
+            (
+                "https://api.cashfree.com/pg/orders/"
+                f"{order_id}/payments"
+            ),
             headers=headers,
-
             timeout=30,
-
         )
 
         response.raise_for_status()
@@ -1147,45 +1218,47 @@ def verify_payment(request):
         if not isinstance(payments, list):
 
             return JsonResponse({
-
-                "error": "Invalid payment verification response"
-
+                "error": (
+                    "Invalid payment "
+                    "verification response"
+                )
             }, status=502)
 
         successful_payment = next(
-
             (
-
                 payment
 
                 for payment in payments
 
                 if isinstance(payment, dict)
 
-                and payment.get("payment_status") == "SUCCESS"
-
+                and payment.get(
+                    "payment_status"
+                ) == "SUCCESS"
             ),
-
             None,
-
         )
 
         if not successful_payment:
 
             return JsonResponse({
-
                 "status": "PENDING"
-
             })
 
-        order, transaction_obj = process_successful_payment(
+        order, transaction_obj = (
+            process_successful_payment(
 
-            order_id=order_id,
+                order_id=order_id,
 
-            payment_id=successful_payment.get("cf_payment_id"),
+                payment_id=successful_payment.get(
+                    "cf_payment_id"
+                ),
 
-            amount=successful_payment.get("payment_amount"),
+                amount=successful_payment.get(
+                    "payment_amount"
+                ),
 
+            )
         )
 
         return JsonResponse({
@@ -1196,33 +1269,29 @@ def verify_payment(request):
 
             "payment_status": "SUCCESS",
 
-            "transaction_id": transaction_obj.transaction_id,
+            "transaction_id":
+                transaction_obj.transaction_id,
 
         })
 
     except Order.DoesNotExist:
 
         return JsonResponse({
-
             "error": "Order not found"
-
         }, status=404)
 
     except Exception:
 
         print("VERIFY PAYMENT ERROR")
-
         traceback.print_exc()
 
         return JsonResponse({
-
             "error": "Unable to verify payment."
-
         }, status=500)
 
 
 # ==========================================
-# ADMIN ORDERS API
+# ADMIN ORDERS
 # ==========================================
 
 @api_view(["GET"])
@@ -1230,8 +1299,9 @@ def verify_payment(request):
 @permission_classes([IsAdministrator])
 def admin_orders(request):
 
-    orders = Order.objects.all().order_by(
-        "-created_at"
+    orders = (
+        Order.objects.all()
+        .order_by("-created_at")
     )
 
     response = []
@@ -1242,9 +1312,11 @@ def admin_orders(request):
             order=order
         )
 
-        transaction = Transaction.objects.filter(
-            order=order
-        ).first()
+        transaction = (
+            Transaction.objects.filter(
+                order=order
+            ).first()
+        )
 
         response.append({
 
@@ -1285,20 +1357,26 @@ def admin_orders(request):
             ),
 
             "free_delivery": (
-                order.shipping_charge == Decimal("0.00")
+                order.shipping_charge
+                == Decimal("0.00")
             ),
 
-            "selected_courier_id": order.selected_courier_id,
+            "selected_courier_id":
+                order.selected_courier_id,
 
-            "selected_courier_name": order.selected_courier_name,
+            "selected_courier_name":
+                order.selected_courier_name,
 
-            "package_details": order.package_details,
+            "package_details":
+                order.package_details,
 
             "status": order.status,
 
-            "is_test_order": order.is_test_order,
+            "is_test_order":
+                order.is_test_order,
 
-            "fulfillment_approved": order.fulfillment_approved,
+            "fulfillment_approved":
+                order.fulfillment_approved,
 
             "is_cancelled": (
                 order.tracking_updates.filter(
@@ -1306,18 +1384,20 @@ def admin_orders(request):
                 ).exists()
             ),
 
-            "created_at": order.created_at.isoformat(),
+            "created_at":
+                order.created_at.isoformat(),
 
             "items": [
 
                 {
+                    "product_name":
+                        item.product_name,
 
-                    "product_name": item.product_name,
+                    "price":
+                        float(item.price),
 
-                    "price": float(item.price),
-
-                    "quantity": item.quantity,
-
+                    "quantity":
+                        item.quantity,
                 }
 
                 for item in items
@@ -1328,28 +1408,29 @@ def admin_orders(request):
 
                 "transaction_id": (
                     transaction.transaction_id
+
                     if transaction
                     else None
                 ),
 
                 "status": (
                     transaction.status
+
                     if transaction
                     else "COD"
                 ),
 
             },
-
         })
 
     return JsonResponse(
         response,
-        safe=False
+        safe=False,
     )
 
 
 # ==========================================
-# CASHFREE WEBHOOK SIGNATURE VERIFICATION
+# VERIFY CASHFREE WEBHOOK SIGNATURE
 # ==========================================
 
 def verify_cashfree_signature(request):
@@ -1376,7 +1457,8 @@ def verify_cashfree_signature(request):
 
             secret.encode("utf-8"),
 
-            timestamp.encode("utf-8") + request.body,
+            timestamp.encode("utf-8")
+            + request.body,
 
             hashlib.sha256,
 
@@ -1386,7 +1468,7 @@ def verify_cashfree_signature(request):
 
     return hmac.compare_digest(
         expected,
-        signature
+        signature,
     )
 
 
@@ -1402,17 +1484,17 @@ def payment_webhook(request):
         if request.method != "POST":
 
             return JsonResponse({
-
                 "error": "POST required"
-
             }, status=405)
 
-        if not verify_cashfree_signature(request):
+        # Reject unsigned or invalid webhooks.
+
+        if not verify_cashfree_signature(
+            request
+        ):
 
             return JsonResponse({
-
                 "error": "Invalid webhook signature"
-
             }, status=401)
 
         data = json.loads(request.body)
@@ -1420,8 +1502,6 @@ def payment_webhook(request):
         print("CASHFREE WEBHOOK RECEIVED")
 
         event_type = data.get("type")
-
-        # Process successful payments only
 
         if event_type != "PAYMENT_SUCCESS_WEBHOOK":
 
@@ -1435,24 +1515,36 @@ def payment_webhook(request):
 
         webhook_data = data.get("data", {})
 
-        order_data = webhook_data.get("order", {})
+        order_data = webhook_data.get(
+            "order",
+            {}
+        )
 
-        payment_data = webhook_data.get("payment", {})
+        payment_data = webhook_data.get(
+            "payment",
+            {}
+        )
 
-        cashfree_order_id = order_data.get("order_id")
+        cashfree_order_id = order_data.get(
+            "order_id"
+        )
 
-        payment_status = payment_data.get("payment_status")
+        payment_status = payment_data.get(
+            "payment_status"
+        )
 
-        cf_payment_id = payment_data.get("cf_payment_id")
+        cf_payment_id = payment_data.get(
+            "cf_payment_id"
+        )
 
-        payment_amount = payment_data.get("payment_amount")
+        payment_amount = payment_data.get(
+            "payment_amount"
+        )
 
         if not cashfree_order_id:
 
             return JsonResponse({
-
                 "error": "Cashfree order ID missing"
-
             }, status=400)
 
         # ==================================
@@ -1462,36 +1554,37 @@ def payment_webhook(request):
         try:
 
             order = Order.objects.get(
-
                 cashfree_order_id=cashfree_order_id
-
             )
 
         except Order.DoesNotExist:
 
             return JsonResponse({
-
                 "error": "Local order not found"
-
             }, status=404)
 
         # ==================================
-        # PROCESS PAID ORDER
+        # PROCESS SUCCESSFUL PAYMENT
         # ==================================
 
         if payment_status == "SUCCESS":
 
-            order, transaction_obj = process_successful_payment(
+            order, transaction_obj = (
+                process_successful_payment(
 
-                order_id=order.order_id,
+                    order_id=order.order_id,
 
-                payment_id=cf_payment_id,
+                    payment_id=cf_payment_id,
 
-                amount=payment_amount,
+                    amount=payment_amount,
 
+                )
             )
 
-            print("PAYMENT SUCCESS:", order.order_id)
+            print(
+                "PAYMENT SUCCESS:",
+                order.order_id
+            )
 
             return JsonResponse({
 
@@ -1499,34 +1592,34 @@ def payment_webhook(request):
 
                 "order_id": order.order_id,
 
-                "transaction_id": transaction_obj.transaction_id,
+                "transaction_id":
+                    transaction_obj.transaction_id,
 
             }, status=200)
 
         return JsonResponse({
 
-            "status": payment_status or "UNKNOWN"
+            "status": (
+                payment_status or "UNKNOWN"
+            ),
 
         }, status=200)
 
     except json.JSONDecodeError:
 
         return JsonResponse({
-
             "error": "Invalid JSON"
-
         }, status=400)
 
     except Exception:
 
         print("WEBHOOK ERROR")
-
         traceback.print_exc()
 
         return JsonResponse({
-
-            "error": "Unable to process payment webhook."
-
+            "error": (
+                "Unable to process payment webhook."
+            )
         }, status=500)
 
 
@@ -1551,16 +1644,16 @@ def delete_order(request, order_id):
 
             "success": True,
 
-            "message": "Order deleted successfully",
+            "message": (
+                "Order deleted successfully"
+            ),
 
         })
 
     except Order.DoesNotExist:
 
         return JsonResponse({
-
             "error": "Order not found"
-
         }, status=404)
 
     except Exception:
@@ -1568,61 +1661,52 @@ def delete_order(request, order_id):
         traceback.print_exc()
 
         return JsonResponse({
-
             "error": "Unable to delete order."
-
         }, status=500)
 
 
 # ==========================================
-# CUSTOMER SHIPMENT INFORMATION
+# CUSTOMER SHIPMENT DATA
 # ==========================================
 
 def customer_shipment_data(order):
 
-    shipment = ShiprocketShipment.objects.filter(
-
-        order=order
-
-    ).first()
+    shipment = (
+        ShiprocketShipment.objects.filter(
+            order=order
+        ).first()
+    )
 
     return {
 
         "shipping_status": (
-
             shipment.shipping_status
 
             if shipment
-
             else "NOT_CREATED"
-
         ),
 
         "courier_name": (
-
-            shipment.courier_name
-
-            if shipment
-
-            else ""
-
-        ) or order.selected_courier_name,
+            (
+                shipment.courier_name
+                if shipment
+                else ""
+            )
+            or order.selected_courier_name
+        ),
 
         "awb_code": (
-
             shipment.awb_code
 
             if shipment
-
             else None
-
         ),
 
     }
 
 
 # ==========================================
-# CUSTOMER ORDER HISTORY
+# CUSTOMER MY ORDERS
 # ==========================================
 
 class UserOrdersView(APIView):
@@ -1637,11 +1721,12 @@ class UserOrdersView(APIView):
 
     def get(self, request):
 
-        orders = Order.objects.filter(
-
-            user=request.user
-
-        ).order_by("-created_at")
+        orders = (
+            Order.objects.filter(
+                user=request.user
+            )
+            .order_by("-created_at")
+        )
 
         data = []
 
@@ -1676,26 +1761,31 @@ class UserOrdersView(APIView):
                 ),
 
                 "free_delivery": (
-                    order.shipping_charge == Decimal("0.00")
+                    order.shipping_charge
+                    == Decimal("0.00")
                 ),
 
-                "shipment": customer_shipment_data(
-                    order
-                ),
+                "shipment":
+                    customer_shipment_data(order),
 
-                "created_at": order.created_at,
+                "created_at":
+                    order.created_at,
 
                 "items": [
 
                     {
 
-                        "product_name": item.product_name,
+                        "product_name":
+                            item.product_name,
 
-                        "product_image": item.product_image,
+                        "product_image":
+                            item.product_image,
 
-                        "price": float(item.price),
+                        "price":
+                            float(item.price),
 
-                        "quantity": item.quantity,
+                        "quantity":
+                            item.quantity,
 
                     }
 
@@ -1720,14 +1810,13 @@ def track_order(request, order_id):
     try:
 
         order = Order.objects.get(
-
             order_id=order_id,
-
             user=request.user,
-
         )
 
-        tracking_updates = order.tracking_updates.all()
+        tracking_updates = (
+            order.tracking_updates.all()
+        )
 
         return Response({
 
@@ -1735,14 +1824,16 @@ def track_order(request, order_id):
 
             "order_status": order.status,
 
-            "shipment": customer_shipment_data(order),
+            "shipment":
+                customer_shipment_data(order),
 
             "shipping_charge": float(
                 order.shipping_charge
             ),
 
             "free_delivery": (
-                order.shipping_charge == Decimal("0.00")
+                order.shipping_charge
+                == Decimal("0.00")
             ),
 
             "total_amount": float(
@@ -1753,21 +1844,26 @@ def track_order(request, order_id):
 
                 {
 
-                    "status": update.status,
+                    "status":
+                        update.status,
 
-                    "status_display": (
-                        update.get_status_display()
-                    ),
+                    "status_display":
+                        update.get_status_display(),
 
-                    "message": update.message,
+                    "message":
+                        update.message,
 
-                    "tracking_number": update.tracking_number,
+                    "tracking_number":
+                        update.tracking_number,
 
-                    "carrier": update.carrier,
+                    "carrier":
+                        update.carrier,
 
-                    "location": update.location,
+                    "location":
+                        update.location,
 
-                    "created_at": update.created_at,
+                    "created_at":
+                        update.created_at,
 
                 }
 
@@ -1780,26 +1876,23 @@ def track_order(request, order_id):
     except Order.DoesNotExist:
 
         return Response({
-
             "detail": "Order not found."
-
         }, status=404)
 
     except Exception:
 
         print("TRACK ORDER ERROR")
-
         traceback.print_exc()
 
         return Response({
-
-            "detail": "Unable to load order tracking."
-
+            "detail": (
+                "Unable to load order tracking."
+            )
         }, status=500)
 
 
 # ==========================================
-# ADMIN UPDATE ORDER TRACKING
+# UPDATE ORDER TRACKING - ADMIN ONLY
 # ==========================================
 
 @api_view(["POST"])
@@ -1813,51 +1906,55 @@ def update_order_tracking(request, order_id):
         if not request.user.is_staff:
 
             return Response({
-
                 "detail": "Admin access required."
-
             }, status=403)
 
         try:
 
-            order = Order.objects.select_for_update().get(
-
-                order_id=order_id
-
+            order = (
+                Order.objects.select_for_update()
+                .get(order_id=order_id)
             )
 
         except Order.DoesNotExist:
 
             return Response({
-
                 "detail": "Order not found."
-
             }, status=404)
 
-        status_value = request.data.get("status")
+        status_value = request.data.get(
+            "status"
+        )
 
-        message = request.data.get("message", "")
+        message = request.data.get(
+            "message",
+            ""
+        )
 
-        tracking_number = request.data.get("tracking_number")
+        tracking_number = request.data.get(
+            "tracking_number"
+        )
 
-        carrier = request.data.get("carrier")
+        carrier = request.data.get(
+            "carrier"
+        )
 
-        location = request.data.get("location")
+        location = request.data.get(
+            "location"
+        )
+
+        # ==================================
+        # VALIDATE TRACKING STATUS
+        # ==================================
 
         valid_statuses = [
 
             "ORDER_PLACED",
-
             "CONFIRMED",
-
             "PACKED",
-
             "SHIPPED",
-
             "OUT_FOR_DELIVERY",
-
             "DELIVERED",
-
             "CANCELLED",
 
         ]
@@ -1873,7 +1970,7 @@ def update_order_tracking(request, order_id):
             }, status=400)
 
         # ==================================
-        # CANCELLATION PROTECTION
+        # CANCELLATION SAFETY
         # ==================================
 
         if status_value == "CANCELLED" and (
@@ -1883,17 +1980,11 @@ def update_order_tracking(request, order_id):
             ).exists()
 
             or order.tracking_updates.filter(
-
                 status__in=[
-
                     "SHIPPED",
-
                     "OUT_FOR_DELIVERY",
-
                     "DELIVERED",
-
                 ]
-
             ).exists()
 
         ):
@@ -1901,7 +1992,8 @@ def update_order_tracking(request, order_id):
             return Response({
 
                 "detail": (
-                    "Reconcile shipment before cancellation."
+                    "Reconcile shipment "
+                    "before cancellation."
                 )
 
             }, status=409)
@@ -1911,29 +2003,27 @@ def update_order_tracking(request, order_id):
         # ==================================
 
         if order.tracking_updates.filter(
-
             status=status_value
-
         ).exists():
 
             return Response({
 
                 "detail": (
-                    f"This order already has the tracking "
-                    f"status '{status_value}'."
+                    "This order already has the "
+                    f"tracking status '{status_value}'."
                 )
 
             }, status=400)
 
         # ==================================
-        # TRACKING SEQUENCE VALIDATION
+        # TRACKING SEQUENCE
         # ==================================
 
-        last_tracking = order.tracking_updates.order_by(
-
-            "-created_at"
-
-        ).first()
+        last_tracking = (
+            order.tracking_updates
+            .order_by("-created_at")
+            .first()
+        )
 
         allowed_next_status = {
 
@@ -1953,10 +2043,10 @@ def update_order_tracking(request, order_id):
 
             if status_value != "CANCELLED":
 
-                expected_status = allowed_next_status.get(
-
-                    last_tracking.status
-
+                expected_status = (
+                    allowed_next_status.get(
+                        last_tracking.status
+                    )
                 )
 
                 if (
@@ -1967,31 +2057,29 @@ def update_order_tracking(request, order_id):
                     return Response({
 
                         "detail": (
-                            f"Next tracking status must be "
+                            "Next tracking status must be "
                             f"'{expected_status}'."
                         )
 
                     }, status=400)
 
                 if last_tracking.status in [
-
                     "DELIVERED",
-
                     "CANCELLED",
-
                 ]:
 
                     return Response({
 
                         "detail": (
-                            "Tracking cannot be updated after "
+                            "Tracking cannot be updated "
+                            "after "
                             f"'{last_tracking.get_status_display()}'."
                         )
 
                     }, status=400)
 
         # ==================================
-        # CREATE TRACKING RECORD
+        # CREATE TRACKING HISTORY
         # ==================================
 
         tracking = OrderTracking.objects.create(
@@ -2015,16 +2103,16 @@ def update_order_tracking(request, order_id):
             order.fulfillment_approved = False
 
             order.save(
-
                 update_fields=[
                     "fulfillment_approved"
                 ]
-
             )
 
         return Response({
 
-            "message": "Tracking status updated successfully.",
+            "message": (
+                "Tracking status updated successfully."
+            ),
 
             "order_id": order.order_id,
 
@@ -2032,21 +2120,26 @@ def update_order_tracking(request, order_id):
 
                 "id": tracking.id,
 
-                "status": tracking.status,
+                "status":
+                    tracking.status,
 
-                "status_display": (
-                    tracking.get_status_display()
-                ),
+                "status_display":
+                    tracking.get_status_display(),
 
-                "message": tracking.message,
+                "message":
+                    tracking.message,
 
-                "tracking_number": tracking.tracking_number,
+                "tracking_number":
+                    tracking.tracking_number,
 
-                "carrier": tracking.carrier,
+                "carrier":
+                    tracking.carrier,
 
-                "location": tracking.location,
+                "location":
+                    tracking.location,
 
-                "created_at": tracking.created_at,
+                "created_at":
+                    tracking.created_at,
 
             },
 
@@ -2055,13 +2148,12 @@ def update_order_tracking(request, order_id):
     except Exception:
 
         print("UPDATE TRACKING ERROR")
-
         traceback.print_exc()
 
         return Response({
-
-            "detail": "Unable to update order tracking."
-
+            "detail": (
+                "Unable to update order tracking."
+            )
         }, status=500)
 
 
@@ -2077,16 +2169,16 @@ def test_shiprocket_connection(request):
     try:
 
         token = get_shiprocket_token(
-
             force_refresh=True
-
         )
 
         return Response({
 
             "success": True,
 
-            "message": "Shiprocket connected successfully",
+            "message": (
+                "Shiprocket connected successfully"
+            ),
 
             "token_received": bool(token),
 
@@ -2095,13 +2187,9 @@ def test_shiprocket_connection(request):
     except RuntimeError as error:
 
         print(
-
             "SHIPROCKET ERROR:",
-
             str(error),
-
             flush=True,
-
         )
 
         return Response({
@@ -2120,7 +2208,9 @@ def test_shiprocket_connection(request):
 
             "success": False,
 
-            "message": "Unexpected Shiprocket error",
+            "message": (
+                "Unexpected Shiprocket error"
+            ),
 
         }, status=500)
 
@@ -2129,57 +2219,41 @@ def test_shiprocket_connection(request):
 # SHIPROCKET SERVICEABILITY SERIALIZER
 # ==========================================
 
-class ServiceabilityInputSerializer(serializers.Serializer):
+class ServiceabilityInputSerializer(
+    serializers.Serializer
+):
 
     pincode = serializers.RegexField(
-
         regex=r"^[1-9][0-9]{5}$"
-
     )
 
     weight = serializers.DecimalField(
-
         max_digits=10,
-
         decimal_places=3,
-
-        min_value=Decimal("0.001")
-
+        min_value=Decimal("0.001"),
     )
 
     length = serializers.DecimalField(
-
         max_digits=10,
-
         decimal_places=2,
-
-        min_value=Decimal("0.01")
-
+        min_value=Decimal("0.01"),
     )
 
     breadth = serializers.DecimalField(
-
         max_digits=10,
-
         decimal_places=2,
-
-        min_value=Decimal("0.01")
-
+        min_value=Decimal("0.01"),
     )
 
     height = serializers.DecimalField(
-
         max_digits=10,
-
         decimal_places=2,
-
-        min_value=Decimal("0.01")
-
+        min_value=Decimal("0.01"),
     )
 
 
 # ==========================================
-# ADMIN SHIPROCKET SERVICEABILITY
+# SHIPROCKET SERVICEABILITY
 # ==========================================
 
 @api_view(["POST"])
@@ -2188,9 +2262,7 @@ class ServiceabilityInputSerializer(serializers.Serializer):
 def shiprocket_serviceability(request):
 
     serializer = ServiceabilityInputSerializer(
-
         data=request.data
-
     )
 
     serializer.is_valid(
@@ -2217,11 +2289,9 @@ def shiprocket_serviceability(request):
 
         )
 
-        # Administrator sees actual Shiprocket charges
-
         return Response(
             result,
-            status=200
+            status=200,
         )
 
     except RuntimeError as error:
@@ -2240,13 +2310,15 @@ def shiprocket_serviceability(request):
 
             "success": False,
 
-            "message": "Unable to check serviceability",
+            "message": (
+                "Unable to check serviceability"
+            ),
 
         }, status=500)
 
 
 # ==========================================
-# CUSTOMER AUTOMATIC PINCODE VALIDATION
+# CUSTOMER PIN CODE VALIDATION
 # ==========================================
 
 @api_view(["GET"])
@@ -2254,16 +2326,9 @@ def shiprocket_serviceability(request):
 @permission_classes([IsCustomer])
 def validate_pincode(request, pincode):
 
-    # ======================================
-    # VALIDATE SIX DIGIT PIN CODE
-    # ======================================
-
     if not re.fullmatch(
-
         r"[1-9][0-9]{5}$",
-
-        pincode
-
+        pincode,
     ):
 
         return Response({
@@ -2276,18 +2341,15 @@ def validate_pincode(request, pincode):
 
     try:
 
-        # ==================================
-        # FETCH POSTAL INFORMATION
-        # ==================================
-
         response = requests.get(
 
-            f"https://www.pincodesinfo.in/api/pincode/{pincode}",
+            (
+                "https://www.pincodesinfo.in"
+                f"/api/pincode/{pincode}"
+            ),
 
             headers={
-
-                "Accept": "application/json",
-
+                "Accept": "application/json"
             },
 
             timeout=10,
@@ -2323,7 +2385,8 @@ def validate_pincode(request, pincode):
 
             if isinstance(office, dict)
 
-            and str(office.get("pincode")) == pincode
+            and str(office.get("pincode"))
+            == pincode
 
         ]
 
@@ -2337,12 +2400,9 @@ def validate_pincode(request, pincode):
 
             }, status=404)
 
-        # ==================================
-        # PREFER MAIN OR SUB POST OFFICE
-        # ==================================
+        # Prefer main or sub post office.
 
         office = next(
-
             (
 
                 item
@@ -2350,24 +2410,14 @@ def validate_pincode(request, pincode):
                 for item in offices
 
                 if str(
-
                     item.get("office_name", "")
-
                 ).endswith(
-
                     (" S.O", " H.O")
-
                 )
 
             ),
-
             offices[0],
-
         )
-
-        # ==================================
-        # AUTOMATIC CITY
-        # ==================================
 
         city = str(
 
@@ -2380,37 +2430,17 @@ def validate_pincode(request, pincode):
         )
 
         city = re.sub(
-
             r"\s+(B\.O|S\.O|H\.O|P\.O)\.?$",
-
             "",
-
             city,
-
         ).strip()
 
-        # ==================================
-        # AUTOMATIC DISTRICT
-        # ==================================
-
         district = str(
-
-            office.get("district")
-
-            or ""
-
+            office.get("district") or ""
         ).strip().title()
 
-        # ==================================
-        # AUTOMATIC STATE
-        # ==================================
-
         state = str(
-
-            office.get("state")
-
-            or ""
-
+            office.get("state") or ""
         ).strip().title()
 
         if not city or not district or not state:
@@ -2419,7 +2449,9 @@ def validate_pincode(request, pincode):
 
                 "success": False,
 
-                "message": "Incomplete postal information",
+                "message": (
+                    "Incomplete postal information"
+                ),
 
             }, status=503)
 
@@ -2438,13 +2470,9 @@ def validate_pincode(request, pincode):
         }, status=200)
 
     except (
-
         requests.RequestException,
-
         ValueError,
-
         TypeError,
-
     ):
 
         return Response({
@@ -2452,7 +2480,8 @@ def validate_pincode(request, pincode):
             "success": False,
 
             "message": (
-                "PIN code verification temporarily unavailable"
+                "PIN code verification "
+                "temporarily unavailable"
             ),
 
         }, status=503)
