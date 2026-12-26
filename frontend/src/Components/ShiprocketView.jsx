@@ -629,7 +629,10 @@ export default function ShiprocketView() {
 
       && !order.is_cancelled
 
-      && Number(order.product_subtotal) > 1
+      && Number.isFinite(Number(order.product_subtotal))
+      && Number(order.product_subtotal) >= 1
+      && Number.isFinite(Number(order.total_amount))
+      && Number(order.total_amount) >= 1
 
   );
 
