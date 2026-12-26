@@ -5,6 +5,7 @@ import json
 import uuid
 import traceback
 import re
+import os
 
 from decimal import Decimal, InvalidOperation
 
@@ -62,6 +63,35 @@ from .customer_shipping import (
 # ==========================================
 # VALIDATE ORDER ITEMS
 # ==========================================
+
+def checkout_is_test_order(items):
+    """Classify orders using server-controlled product IDs.
+
+    Unset/blank: retain legacy protection for temporarily test-priced items.
+    "none": no products are designated as payment-test products.
+    Comma-separated positive IDs: only those products are payment-test items.
+    Existing orders retain their original stored test status.
+    """
+    raw = os.getenv("CHECKOUT_TEST_PRODUCT_IDS", "").strip()
+
+    if not raw:
+        return any(item["price"] <= Decimal("1.00") for item in items)
+
+    if raw.lower() == "none":
+        return False
+
+    parts = [part.strip() for part in raw.split(",")]
+    if any(
+        not part.isascii()
+        or not part.isdigit()
+        or int(part) <= 0
+        for part in parts
+    ):
+        raise RuntimeError("Invalid CHECKOUT_TEST_PRODUCT_IDS configuration.")
+
+    test_ids = {int(part) for part in parts}
+    return any(item["id"] in test_ids for item in items)
+
 
 def validate_order_items(request, items):
 
@@ -332,16 +362,11 @@ def create_order(request):
                     )
                 }, status=400)
 
-            # Protect temporarily test-priced
-            # products from live fulfillment.
+            # Test status is controlled by server configuration.
+            # When no explicit policy is configured, keep the
+            # previous low-price test protection.
 
-            is_test_payment = any(
-
-                item["price"] <= Decimal("1.00")
-
-                for item in items
-
-            )
+            is_test_payment = checkout_is_test_order(items)
 
             # ==================================
             # SHIPROCKET DELIVERY VERIFICATION
