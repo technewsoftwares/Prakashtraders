@@ -13,7 +13,6 @@ import { adminAxios as axiosInstance } from "../auth/apiClients";
 import { getAdminToken } from "../auth/sessionStorage";
 import { ShopContext } from "../Context/Context";
 import { Navigate, useNavigate } from "react-router-dom";
-import InvoiceActions from "./InvoiceActions";
 import ShiprocketView from "./ShiprocketView";
 import { Truck } from "lucide-react";
 
@@ -543,14 +542,30 @@ const handleDeleteOrder = async (orderId) => {
 
     </div>
 
-    {/* GST INVOICE ACTIONS */}
-
-    <InvoiceActions
-      orderId={o.order_id}
-      isAdmin={true}
-      isTestOrder={o.is_test_order !== false}
-      isPaid={o.status === "PAID"}
-    />
+    {/* Download the shop-issued invoice after it has been recorded in Shipments. */}
+    {o.external_invoice_number && o.is_test_order === false && o.status === "PAID" && (
+      <button
+        type="button"
+        title="Download shop invoice"
+        className="px-3 py-2 text-xs font-bold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+        onClick={async () => {
+          try {
+            const response = await axiosInstance.get(
+              `/api/invoices/${encodeURIComponent(o.order_id)}/download/`,
+              { responseType: "blob" }
+            );
+            if (!response.headers["content-type"]?.toLowerCase().includes("application/pdf")) {
+              throw new Error("Unexpected invoice response");
+            }
+            saveAs(response.data, `${String(o.external_invoice_number).replace(/[^A-Za-z0-9_-]/g, "-")}.pdf`);
+          } catch (error) {
+            toast.error("Unable to download the shop-issued invoice.");
+          }
+        }}
+      >
+        Download shop invoice
+      </button>
+    )}
 
   </div>
 
@@ -1810,9 +1825,6 @@ export default function AdminDashboard() {
     height: "",
     weight: "",
     shipping_dimensions_verified: false,
-    sku: "",
-    hsn_code: "",
-    gst_rate: "",
     // ------------------
 
     is_active: true,
@@ -2176,10 +2188,8 @@ const handleSaveProduct = async (e) => {
       "created_at",
     ];
 
-    for (const key of ["sku", "hsn_code", "gst_rate"]) {
-      form.append(key, formData[key] ?? "");
-    }
-
+    // Only submit visible catalog fields; omitted optional legacy fields
+    // are intentionally not overwritten during PATCH edits.
     normalFields.forEach((key) => {
       const value = formData[key];
 
@@ -2300,12 +2310,14 @@ const handleDeleteProduct = async (id) => {
   const handleEditClick = async (product) => {
     try {
       const { data } = await axiosInstance.get(`/api/products/${product.id}/`);
-      if (!Object.prototype.hasOwnProperty.call(data, "gst_rate") || !Object.prototype.hasOwnProperty.call(data, "sku") || !Object.prototype.hasOwnProperty.call(data, "hsn_code")) throw new Error("Billing fields missing from API");
+      if (!data || typeof data !== "object" || Array.isArray(data) || String(data.id) !== String(product.id)) {
+        throw new Error("Unexpected product detail response");
+      }
       setFormData({ ...emptyProduct(), ...data, shipping_dimensions_verified: data.shipping_dimensions_verified === true });
       setIsEditing(true);
       setShowModal(true);
     } catch (error) {
-      toast.error("Unable to load complete product details. Edit cancelled to protect billing data.");
+      toast.error("Unable to load product details. Please try again.");
     }
   };
 
@@ -2632,16 +2644,6 @@ const handleDeleteProduct = async (id) => {
                 <label className="text-[10px] font-black uppercase text-slate-400">Warranty</label>
                 <input type="text" placeholder="e.g. 1 Year" className="w-full rounded-xl bg-slate-100 p-3 text-sm font-bold" value={formData.warranty ?? ""} onChange={(e) => setFormData({ ...formData, warranty: e.target.value })} />
               </div>
-              <section className="rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3">
-                <h4 className="font-black text-slate-800">Product GST &amp; Billing Details</h4>
-                <p className="text-xs text-slate-600">Enter accountant-verified values only. Blank GST means unknown; zero means explicitly 0%. Saving does not change checkout prices or authorize invoices.</p>
-                {[["sku", "SKU", 100], ["hsn_code", "HSN code", 8], ["gst_rate", "GST rate (%)", 6]].map(([key, label, max]) => (
-                  <div key={key}>
-                    <label htmlFor={`billing-${key}`} className="text-xs font-bold">{label}</label>
-                    <input id={`billing-${key}`} type={key === "gst_rate" ? "number" : "text"} min={key === "gst_rate" ? 0 : undefined} max={key === "gst_rate" ? 100 : undefined} step={key === "gst_rate" ? "0.01" : undefined} maxLength={max} value={formData[key] ?? ""} onChange={e => setFormData(prev => ({ ...prev, [key]: e.target.value }))} className="w-full rounded-xl bg-white border border-slate-200 p-3 text-sm" />
-                  </div>
-                ))}
-              </section>
               <section className="rounded-2xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="font-black text-slate-800">Shipping Package Details</h4>
