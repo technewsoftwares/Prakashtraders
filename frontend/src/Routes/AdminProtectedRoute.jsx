@@ -17,8 +17,13 @@ const AdminProtectedRoute = ({ children }) => {
   // Direct loads, reloads and history traversal start as POP in BrowserRouter.
   // Successful login uses navigate("/dashboard", { replace: true }).
   const navigationType = useNavigationType();
+  // Only a browser reload of the dashboard can reuse a session on POP.
+  // Django must still verify the administrator before rendering children.
+  const entry = globalThis.performance?.getEntriesByType?.("navigation")?.[0];
+  const dashboardReload = entry?.type === "reload" &&
+    new URL(entry.name).pathname.replace(/\/+$/, "") === "/dashboard";
   const needsLogin =
-    navigationType === "POP" ||
+    (navigationType === "POP" && !dashboardReload) ||
     !isAdminAuth ||
     !adminSessionId ||
     !adminToken ||
