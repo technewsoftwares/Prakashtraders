@@ -323,6 +323,37 @@ def calculate_shipping(pincode, items):
 
 
 # ==========================================
+# CUSTOMER-SAFE FREE DELIVERY RESPONSE
+# ==========================================
+
+def customer_delivery_data(result):
+    """
+    Expose availability and customer totals only.
+
+    Courier names, IDs, merchant charges and package measurements
+    remain server-side for fulfillment by administrators.
+    """
+    product_subtotal = Decimal(result["product_subtotal"])
+    serviceable = bool(result["serviceable"])
+
+    return {
+        "serviceable": serviceable,
+        "pincode": result["pincode"],
+        "product_subtotal": str(product_subtotal),
+        "shipping_charge": str(CUSTOMER_DELIVERY_CHARGE),
+        "total_payable": str(
+            product_subtotal + CUSTOMER_DELIVERY_CHARGE
+        ),
+        "free_delivery": True,
+        "message": (
+            "Free delivery available."
+            if serviceable
+            else "Delivery is unavailable for this PIN code."
+        ),
+    }
+
+
+# ==========================================
 # CUSTOMER FREE DELIVERY QUOTE API
 # ==========================================
 
@@ -331,130 +362,29 @@ def calculate_shipping(pincode, items):
 @permission_classes([IsCustomer])
 def customer_shipping_quote(request):
 
-    serializer = ShippingQuoteSerializer(
-        data=request.data
-    )
-
-    serializer.is_valid(
-        raise_exception=True
-    )
+    serializer = ShippingQuoteSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
 
     try:
-
-        # ==================================
-        # VERIFY DELIVERY AVAILABILITY
-        # ==================================
-
         result = calculate_shipping(
-
             serializer.validated_data["pincode"],
-
             serializer.validated_data["items"],
-
         )
 
-        customer_couriers = []
-
-        product_subtotal = Decimal(
-            result["product_subtotal"]
+        return Response(
+            customer_delivery_data(result),
+            status=200,
         )
-
-        # ==================================
-        # CUSTOMER PAYS PRODUCT PRICE ONLY
-        # ==================================
-
-        total_payable = (
-            product_subtotal
-            + CUSTOMER_DELIVERY_CHARGE
-        )
-
-        # ==================================
-        # PROVIDE FREE DELIVERY
-        # ==================================
-
-        for courier in result["available_couriers"]:
-
-            customer_couriers.append({
-
-                "courier_id": courier["courier_id"],
-
-                "courier_name": courier["courier_name"],
-
-                # Customer delivery charge is zero
-                "shipping_charge": str(
-                    CUSTOMER_DELIVERY_CHARGE
-                ),
-
-                "estimated_delivery_days": courier.get(
-                    "estimated_delivery_days"
-                ),
-
-                "estimated_delivery_date": courier.get(
-                    "estimated_delivery_date"
-                ),
-
-                # Product selling price only
-                "total_payable": str(
-                    total_payable
-                ),
-
-                "free_delivery": True,
-
-            })
-
-        # ==================================
-        # CUSTOMER RESPONSE
-        # ==================================
-
-        return Response({
-
-            "serviceable": bool(
-                customer_couriers
-            ),
-
-            "pincode": result["pincode"],
-
-            "product_subtotal": str(
-                product_subtotal
-            ),
-
-            "package": result["package"],
-
-            "shipping_charge": str(
-                CUSTOMER_DELIVERY_CHARGE
-            ),
-
-            "total_payable": str(
-                total_payable
-            ),
-
-            "free_delivery": True,
-
-            "available_couriers": customer_couriers,
-
-            "message": (
-                "Free delivery available."
-                if customer_couriers
-                else "Delivery is unavailable for this PIN code."
-            ),
-
-        }, status=200)
 
     except ValueError as error:
-
         return Response({
-
             "error": str(error)
-
         }, status=400)
 
     except RuntimeError:
-
         return Response({
-
             "error": (
                 "Delivery service temporarily unavailable. "
                 "Please try again."
             )
-
         }, status=503)
