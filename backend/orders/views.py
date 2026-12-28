@@ -46,6 +46,7 @@ from .models import (
     OrderTracking,
     Transaction,
     ShiprocketShipment,
+    SalesInvoice,
 )
 
 from .shiprocket import (
@@ -908,7 +909,9 @@ def send_payment_confirmation_emails(
     <html>
     <body>
 
-        <h2>Payment Successful!</h2>
+        <h2>Prakash Traders — Payment Receipt</h2>
+        <p>Payment acknowledgement only; not a GST tax invoice.
+        Your official invoice is issued separately by Prakash Traders.</p>
 
         <p>
             Your payment has been
@@ -989,7 +992,7 @@ def send_payment_confirmation_emails(
                 to_email=customer_email,
 
                 subject=(
-                    "Payment Successful - Prakash Traders"
+                    "Payment Receipt - Prakash Traders"
                 ),
 
                 message=message,
@@ -1365,6 +1368,10 @@ def admin_orders(request):
     )
 
     response = []
+    external_invoices = dict(
+        SalesInvoice.objects.filter(snapshot__source="external")
+        .values_list("order_id", "number")
+    )
 
     for order in orders:
 
@@ -1434,6 +1441,7 @@ def admin_orders(request):
 
             "status": order.status,
 
+            "external_invoice_number": external_invoices.get(order.pk),
             "is_test_order":
                 order.is_test_order,
 
