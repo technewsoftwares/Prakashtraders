@@ -88,6 +88,12 @@ class ShipmentInputSerializer(serializers.Serializer):
         default=False
     )
 
+    courier_id = serializers.CharField(required=False, max_length=20)
+    expected_courier_charge = serializers.DecimalField(
+        required=False, max_digits=10, decimal_places=2,
+        min_value=Decimal("0.00")
+    )
+
 
 # ==========================================
 # MERCHANT COURIER CHARGE VALIDATION
@@ -279,7 +285,7 @@ def payment_is_valid(order, require_approval=True):
 # VERIFY SAVED CHECKOUT PACKAGE
 # ==========================================
 
-def validate_saved_package(order, data):
+def validate_saved_package(order, data, *, require_courier=True):
 
     if not isinstance(order.package_details, dict):
 
@@ -287,14 +293,11 @@ def validate_saved_package(order, data):
             "Missing checkout package."
         )
 
-    if (
+    if require_courier and (
         not order.selected_courier_id
         or not order.selected_courier_name
     ):
-
-        raise ValueError(
-            "Missing customer-selected courier."
-        )
+        raise ValueError("Administrator courier selection required.")
 
     # ======================================
     # VERIFY CUSTOMER ORDER TOTAL
@@ -653,6 +656,91 @@ def verify_live_cashfree_payment(order):
 
 
 # ==========================================
+# ADMIN COURIER QUOTATION AND SELECTION
+# ==========================================
+
+def normalize_courier_id(value):
+    if type(value) not in (str, int):
+        raise ValueError("Valid courier ID required.")
+    value = str(value)
+    if not value.isascii() or not value.isdigit() or len(value) > 20 or int(value) <= 0:
+        raise ValueError("Valid courier ID required.")
+    return str(int(value))
+
+
+def get_order_couriers(order, package):
+    """Use the saved checkout package; never trust a customer or admin price."""
+    validate_saved_package(order, package, require_courier=False)
+    result = check_serviceability(
+        delivery_pincode=order.pincode,
+        weight=float(package["weight"]),
+        length=float(package["length"]),
+        breadth=float(package["breadth"]),
+        height=float(package["height"]),
+        cod=0,
+    )
+
+    if not isinstance(result, dict) or not isinstance(result.get("available_couriers"), list):
+        raise RuntimeError("Invalid courier quotation response.")
+    if result.get("serviceable") is not True:
+        return []
+
+    couriers = []
+    for item in result["available_couriers"]:
+        if not isinstance(item, dict):
+            continue
+        try:
+            courier_id = normalize_courier_id(item.get("courier_id"))
+            name = item.get("courier_name")
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 150:
+                continue
+            charge = get_merchant_courier_charge(item)
+            if charge > Decimal("99999999.99"):
+                continue
+        except ValueError:
+            continue
+        couriers.append({
+            "courier_id": courier_id,
+            "courier_name": name.strip(),
+            "shipping_charge": str(charge),
+            "estimated_delivery_days": item.get("estimated_delivery_days"),
+            "estimated_delivery_date": item.get("estimated_delivery_date"),
+        })
+    # Sort by verified merchant rates; conflicting duplicate IDs are
+    # ambiguous and must not be used for booking.
+    counts = {}
+    for courier in couriers:
+        key = courier["courier_id"]
+        counts[key] = counts.get(key, 0) + 1
+    couriers = [c for c in couriers if counts[c["courier_id"]] == 1]
+    return sorted(couriers, key=lambda c: Decimal(c["shipping_charge"]))
+
+
+def select_quoted_courier(couriers, requested_id):
+    courier_id = normalize_courier_id(requested_id)
+    selected = next(
+        (c for c in couriers if c["courier_id"] == courier_id), None
+    )
+    if selected is None:
+        raise ValueError("Selected courier is no longer available. Refresh courier rates.")
+    return selected
+
+
+def require_confirmed_rate(selected, expected):
+    # An expected rate is a confirmation, never a source of shipping cost.
+    try:
+        confirmed = Decimal(str(expected))
+        charge = get_merchant_courier_charge(selected)
+        if not confirmed.is_finite() or confirmed < 0:
+            raise ValueError()
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("Confirm the displayed merchant courier rate.")
+    if confirmed != charge:
+        raise ValueError("Merchant courier rate changed. Refresh rates and confirm again.")
+    return charge
+
+
+# ==========================================
 # FULFILLMENT APPROVAL
 # ==========================================
 
@@ -664,6 +752,8 @@ def fulfillment_review(request, order_id):
     action = request.data.get("action")
 
     if action not in (
+
+        "quote_couriers",
 
         "approve",
 
@@ -679,7 +769,7 @@ def fulfillment_review(request, order_id):
 
         }, status=400)
 
-    if request.data.get("confirm") is not True:
+    if action != "quote_couriers" and request.data.get("confirm") is not True:
 
         return Response({
 
@@ -715,6 +805,24 @@ def fulfillment_review(request, order_id):
 
                 }, status=409)
 
+            if action == "quote_couriers":
+                if not payment_is_valid(order, require_approval=False):
+                    return Response({
+                        "error": "Order is unpaid, invalid or a test order."
+                    }, status=400)
+
+                couriers = get_order_couriers(order, order.package_details)
+                return Response({
+                    "success": True,
+                    "order_id": order.order_id,
+                    "serviceable": bool(couriers),
+                    "available_couriers": couriers,
+                    "couriers": couriers,
+                    "customer_shipping_charge": str(order.shipping_charge),
+                    "free_delivery": order.shipping_charge == Decimal("0.00"),
+                    "selected_courier_id": order.selected_courier_id,
+                })
+
             if action == "approve":
 
                 if not payment_is_valid(
@@ -735,13 +843,24 @@ def fulfillment_review(request, order_id):
 
                     }, status=400)
 
-                validate_saved_package(
+                if order.fulfillment_approved:
+                    return Response({
+                        "error": "Revoke existing approval before changing courier."
+                    }, status=409)
 
-                    order,
-
-                    order.package_details,
-
+                couriers = get_order_couriers(order, order.package_details)
+                selected = select_quoted_courier(
+                    couriers, request.data.get("courier_id")
                 )
+                require_confirmed_rate(
+                    selected, request.data.get("expected_courier_charge")
+                )
+
+                # Persist only the freshly verified provider ID/name.
+                # This must happen BEFORE the document fingerprint is made.
+                order.selected_courier_id = selected["courier_id"]
+                order.selected_courier_name = selected["courier_name"]
+                validate_saved_package(order, order.package_details)
 
                 # Save only when the entire approval succeeds.
                 record_shipping_documents(order, request.user, request.data)
@@ -780,6 +899,8 @@ def fulfillment_review(request, order_id):
 
                 order.fulfillment_approved = False
                 clear_shipping_documents(order)
+                order.selected_courier_id = ""
+                order.selected_courier_name = ""
 
                 if action == "mark_test":
 
@@ -794,6 +915,8 @@ def fulfillment_review(request, order_id):
                     "fulfillment_approved",
 
                     "package_details",
+                    "selected_courier_id",
+                    "selected_courier_name",
 
                 ]
 
@@ -818,6 +941,8 @@ def fulfillment_review(request, order_id):
                 "is_test_order": order.is_test_order,
 
                 "fulfillment_approved": order.fulfillment_approved,
+                "selected_courier_id": order.selected_courier_id,
+                "selected_courier_name": order.selected_courier_name,
 
             })
 
@@ -948,62 +1073,9 @@ def create_shipment(request, order_id):
         # ACTUAL COURIER SERVICEABILITY
         # ==================================
 
-        serviceability = check_serviceability(
-
-            delivery_pincode=order.pincode,
-
-            weight=float(data["weight"]),
-
-            length=float(data["length"]),
-
-            breadth=float(data["breadth"]),
-
-            height=float(data["height"]),
-
-            cod=0,
-
-        )
-
-        if not serviceability["serviceable"]:
-
-            return Response({
-
-                "error": "No courier available for this package."
-
-            }, status=400)
-
-        selected = next(
-
-            (
-
-                courier
-
-                for courier in serviceability["available_couriers"]
-
-                if str(courier["courier_id"])
-                == order.selected_courier_id
-
-            ),
-
-            None,
-
-        )
-
-        if selected is None:
-
-            raise ValueError(
-
-                "Customer-selected courier is no longer available."
-
-            )
-
-        # ==================================
-        # MERCHANT SHIPPING CHARGE
-        # ==================================
-
-        merchant_courier_charge = (
-            get_merchant_courier_charge(selected)
-        )
+        couriers = get_order_couriers(order, data)
+        selected = select_quoted_courier(couriers, order.selected_courier_id)
+        merchant_courier_charge = get_merchant_courier_charge(selected)
 
         # ==================================
         # SHIPMENT PREVIEW ONLY
@@ -1067,6 +1139,8 @@ def create_shipment(request, order_id):
                 },
 
                 "couriers": [selected],
+                "selected_courier_id": order.selected_courier_id,
+                "selected_courier_name": order.selected_courier_name,
 
             })
 
@@ -1103,6 +1177,12 @@ def create_shipment(request, order_id):
                 data
             )
 
+            if normalize_courier_id(data.get("courier_id")) != order.selected_courier_id:
+                raise ValueError("Courier changed. Preview the shipment again.")
+            selected = select_quoted_courier(
+                get_order_couriers(order, data), order.selected_courier_id
+            )
+            require_confirmed_rate(selected, data.get("expected_courier_charge"))
             verify_live_cashfree_payment(order)
 
             payload = prepare_shiprocket_order(
@@ -1381,21 +1461,16 @@ def manage_shipment(request, order_id, action):
 
             if action == "couriers":
 
-                result = check_serviceability(
-
-                    delivery_pincode=shipment.order.pincode,
-
-                    weight=float(shipment.weight),
-
-                    length=float(shipment.length),
-
-                    breadth=float(shipment.breadth),
-
-                    height=float(shipment.height),
-
-                    cod=0,
-
-                )
+                package = {
+                    key: getattr(shipment, key)
+                    for key in ("weight", "length", "breadth", "height")
+                }
+                available = get_order_couriers(shipment.order, package)
+                result = {
+                    "serviceable": bool(available),
+                    "delivery_pincode": shipment.order.pincode,
+                    "available_couriers": available,
+                }
 
                 # Administrator receives actual courier rates.
 
@@ -1578,7 +1653,7 @@ def manage_shipment(request, order_id, action):
 
                     return Response({
 
-                        "error": "Use the customer-selected courier."
+                        "error": "Use the administrator-approved courier."
 
                     }, status=400)
 
@@ -1594,62 +1669,21 @@ def manage_shipment(request, order_id, action):
                 # VERIFY CURRENT COURIER RATE
                 # ==================================
 
-                available = check_serviceability(
-
-                    delivery_pincode=shipment.order.pincode,
-
-                    weight=float(shipment.weight),
-
-                    length=float(shipment.length),
-
-                    breadth=float(shipment.breadth),
-
-                    height=float(shipment.height),
-
-                    cod=0,
-
-                )
-
-                selected = next(
-
-                    (
-
-                        courier
-
-                        for courier in available["available_couriers"]
-
-                        if str(courier["courier_id"])
-                        == courier_id
-
-                    ),
-
-                    None,
-
-                )
-
-                if not selected:
-
-                    return Response({
-
-                        "error": "Selected courier is unavailable."
-
-                    }, status=400)
-
-                # Validate merchant cost before external action
-
                 try:
-
-                    merchant_courier_charge = (
-                        get_merchant_courier_charge(selected)
+                    package = {
+                        key: getattr(shipment, key)
+                        for key in ("weight", "length", "breadth", "height")
+                    }
+                    selected = select_quoted_courier(
+                        get_order_couriers(shipment.order, package), courier_id
                     )
-
+                    merchant_courier_charge = require_confirmed_rate(
+                        selected, request.data.get("expected_courier_charge")
+                    )
                 except ValueError as error:
-
-                    return Response({
-
-                        "error": str(error)
-
-                    }, status=400)
+                    return Response({"error": str(error)}, status=400)
+                except RuntimeError as error:
+                    return Response({"error": str(error)}, status=503)
 
                 # ==================================
                 # ASSIGN AWB
