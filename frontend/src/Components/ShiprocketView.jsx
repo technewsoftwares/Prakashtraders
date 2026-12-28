@@ -719,6 +719,32 @@ export default function ShiprocketView() {
   // ELIGIBLE PAID ORDERS ONLY
   // ==========================================
 
+  const blockedTest = (item) =>
+    item.is_test_order === true && item.fulfillment_approved === false;
+  const removed = (item) =>
+    blockedTest(item) && item.package_details?._test_review_archived === true;
+  const removedTests = reviewable.filter(removed);
+  const visibleReviews = reviewable.filter((item) => !removed(item));
+
+  function changeTestVisibility(item, archive) {
+    if (!loaded || busy || !blockedTest(item)) return;
+    if (archive && !window.confirm(
+      `Remove test order ${item.order_id} from Fulfillment Approval for all admins? You can restore it later. The order and payment will be kept.`
+    )) return;
+
+    run(async () => {
+      const { data } = await axiosInstance.post(
+        BASE + `fulfillment/${encodeURIComponent(item.order_id)}/`,
+        { action: archive ? "archive_test" : "restore_test", confirm: true }
+      );
+      if (data?.success !== true || data.order_id !== item.order_id || data.archived !== archive) {
+        throw new Error("Could not verify the test order update. Refresh the list.");
+      }
+      await refresh();
+      toast.success(archive ? "Test order removed from list." : "Test order restored.");
+    }, true);
+  }
+
   const eligible = reviewable.filter(
 
     (order) =>
@@ -1685,7 +1711,28 @@ export default function ShiprocketView() {
 
         <div className="space-y-3">
 
-          {reviewable.map((item) => (
+          {removedTests.length > 0 && (
+            <details className="rounded-xl border bg-slate-50 p-3 text-sm">
+              <summary className="cursor-pointer font-semibold">
+                Removed test orders ({removedTests.length})
+              </summary>
+              <p className="my-2">Restoring a card keeps the order blocked from shipping.</p>
+              {removedTests.map((item) => (
+                <div key={item.order_id} className="flex items-center justify-between gap-3 border-t py-2">
+                  <span className="break-all">{item.order_id} · {money(item.total_amount)}</span>
+                  <button type="button" disabled={busy || !loaded}
+                    className="rounded-lg border bg-white px-3 py-2 font-semibold text-indigo-700 disabled:opacity-50"
+                    onClick={() => changeTestVisibility(item, false)}>
+                    Restore
+                  </button>
+                </div>
+              ))}
+            </details>
+          )}
+          {loaded && !visibleReviews.length && (
+            <p className="text-sm text-slate-500">No orders to review.</p>
+          )}
+          {visibleReviews.map((item) => (
 
             <div
 
@@ -1919,6 +1966,13 @@ export default function ShiprocketView() {
                   </button>
 
                 ))}
+                {blockedTest(item) && (
+                  <button type="button" disabled={busy || !loaded}
+                    className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                    onClick={() => changeTestVisibility(item, true)}>
+                    Remove from list
+                  </button>
+                )}
 
               </div>
 
