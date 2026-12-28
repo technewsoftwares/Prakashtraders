@@ -378,26 +378,12 @@ def create_order(request):
                 shipping_input["items"],
             )
 
-            selected_courier = next(
-                (
-
-                    courier
-
-                    for courier in quote[
-                        "available_couriers"
-                    ]
-
-                    if str(courier["courier_id"])
-                    == str(data.get("courier_id", ""))
-
-                ),
-                None,
-            )
-
-            if not selected_courier:
-
+            # Availability is verified before taking payment.
+            # The customer cannot choose a courier, even by submitting
+            # a courier_id directly. Admin selection happens after payment.
+            if not quote["serviceable"] or not quote["available_couriers"]:
                 raise ValueError(
-                    "Please select an available courier."
+                    "Delivery is unavailable for this PIN code."
                 )
 
             # ==================================
@@ -412,14 +398,6 @@ def create_order(request):
                     "Product price changed. "
                     "Refresh checkout."
                 )
-
-            # ==================================
-            # MERCHANT COURIER COST
-            # ==================================
-
-            merchant_courier_cost = Decimal(
-                selected_courier["shipping_charge"]
-            )
 
             # ==================================
             # CUSTOMER FREE DELIVERY
@@ -633,13 +611,10 @@ def create_order(request):
 
                 shipping_charge=shipping_charge,
 
-                selected_courier_id=str(
-                    selected_courier["courier_id"]
-                ),
-
-                selected_courier_name=(
-                    selected_courier["courier_name"]
-                ),
+                # Leave unassigned until an administrator selects
+                # a verified courier for this paid order.
+                selected_courier_id="",
+                selected_courier_name="",
 
                 package_details=quote["package"],
 
@@ -755,15 +730,13 @@ def create_order(request):
 
         <h3>Delivery Details</h3>
 
-        <b>Selected Courier:</b>
-        {escape(str(selected_courier["courier_name"]))}
-        <br>
+        <b>Courier:</b> Pending admin selection<br>
 
         <b>Customer Delivery Charge:</b>
         ₹{shipping_charge} (FREE DELIVERY)<br>
 
-        <b>Estimated Merchant Courier Cost:</b>
-        ₹{merchant_courier_cost}<br>
+        <b>Merchant Courier Cost:</b>
+        To be quoted during fulfillment.<br>
 
         <hr>
 
@@ -1761,54 +1734,41 @@ def delete_order(request, order_id):
 # CUSTOMER SHIPMENT DATA
 # ==========================================
 
+# Only customer-facing delivery progress is sent to customers.
+# Provider status, AWB, tracking URL, names, rates and package data
+# remain available to authorized administrators.
+CUSTOMER_TRACKING_MESSAGES = {
+    "ORDER_PLACED": "Your order has been placed.",
+    "CONFIRMED": "Your order has been confirmed.",
+    "PACKED": "Your order has been packed.",
+    "SHIPPED": "Your order has been shipped.",
+    "OUT_FOR_DELIVERY": "Your order is out for delivery.",
+    "DELIVERED": "Your order has been delivered.",
+    "CANCELLED": "Your order has been cancelled.",
+}
+
+
 def customer_shipment_data(order):
-
-    shipment = (
-
-        ShiprocketShipment.objects.filter(
-            order=order
-        ).first()
-
+    latest = (
+        order.tracking_updates
+        .filter(status__in=tuple(CUSTOMER_TRACKING_MESSAGES))
+        .order_by("-created_at", "-pk")
+        .first()
     )
 
     return {
+        "shipping_status": latest.status if latest else "NOT_CREATED",
+    }
 
-        "shipping_status": (
 
-            shipment.shipping_status
-
-            if shipment
-
-            else "NOT_CREATED"
-
-        ),
-
-        "courier_name": (
-
-            (
-
-                shipment.courier_name
-
-                if shipment
-
-                else ""
-
-            )
-
-            or order.selected_courier_name
-
-        ),
-
-        "awb_code": (
-
-            shipment.awb_code
-
-            if shipment
-
-            else None
-
-        ),
-
+def customer_tracking_data(update):
+    # Do not disclose arbitrary internal tracking messages, which may
+    # include courier names, tracking numbers or internal references.
+    return {
+        "status": update.status,
+        "status_display": update.get_status_display(),
+        "message": CUSTOMER_TRACKING_MESSAGES[update.status],
+        "created_at": update.created_at,
     }
 
 
@@ -1954,34 +1914,9 @@ def track_order(request, order_id):
                 float(order.total_amount),
 
             "tracking": [
-
-                {
-
-                    "status":
-                        update.status,
-
-                    "status_display":
-                        update.get_status_display(),
-
-                    "message":
-                        update.message,
-
-                    "tracking_number":
-                        update.tracking_number,
-
-                    "carrier":
-                        update.carrier,
-
-                    "location":
-                        update.location,
-
-                    "created_at":
-                        update.created_at,
-
-                }
-
+                customer_tracking_data(update)
                 for update in tracking_updates
-
+                if update.status in CUSTOMER_TRACKING_MESSAGES
             ],
 
         })
