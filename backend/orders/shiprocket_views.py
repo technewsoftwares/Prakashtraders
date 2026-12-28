@@ -31,6 +31,12 @@ from .models import (
     OrderTracking,
 )
 
+from .external_billing import (
+    record_shipping_documents,
+    clear_shipping_documents,
+    require_shipping_documents,
+)
+
 from .shiprocket import (
     prepare_shiprocket_order,
     create_shiprocket_order,
@@ -737,6 +743,9 @@ def fulfillment_review(request, order_id):
 
                 )
 
+                # Save only when the entire approval succeeds.
+                record_shipping_documents(order, request.user, request.data)
+
                 prepare_shiprocket_order(
 
                     order=order,
@@ -770,6 +779,7 @@ def fulfillment_review(request, order_id):
             else:
 
                 order.fulfillment_approved = False
+                clear_shipping_documents(order)
 
                 if action == "mark_test":
 
@@ -782,6 +792,8 @@ def fulfillment_review(request, order_id):
                     "is_test_order",
 
                     "fulfillment_approved",
+
+                    "package_details",
 
                 ]
 
@@ -1517,6 +1529,8 @@ def manage_shipment(request, order_id, action):
 
                     )
 
+                    require_shipping_documents(shipment.order)
+
                     verify_live_cashfree_payment(
                         shipment.order
                     )
@@ -1737,9 +1751,9 @@ def manage_shipment(request, order_id, action):
 
                     "error": (
 
-                        "Billing configuration is unverified. "
+                        "Prakash Traders issues invoices separately. "
 
-                        "Invoice generation is disabled."
+                        "Do not generate a duplicate invoice here."
 
                     )
 
