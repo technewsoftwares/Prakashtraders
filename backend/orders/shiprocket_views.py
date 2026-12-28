@@ -760,6 +760,8 @@ def fulfillment_review(request, order_id):
         "revoke",
 
         "mark_test",
+        "archive_test",
+        "restore_test",
 
     ):
 
@@ -804,6 +806,28 @@ def fulfillment_review(request, order_id):
                     )
 
                 }, status=409)
+
+            if action in ("archive_test", "restore_test"):
+                if order.is_test_order is not True or order.fulfillment_approved:
+                    return Response({
+                        "error": "Only blocked test orders can be removed or restored."
+                    }, status=409)
+                if order.package_details is not None and not isinstance(order.package_details, dict):
+                    return Response({"error": "Invalid package details."}, status=409)
+
+                # Only change dashboard visibility. Preserve measurements and documents.
+                details = dict(order.package_details or {})
+                archived = action == "archive_test"
+                if archived:
+                    details["_test_review_archived"] = True
+                else:
+                    details.pop("_test_review_archived", None)
+                order.package_details = details
+                order.save(update_fields=["package_details"])
+                logger.info("Fulfillment action=%s order=%s staff=%s",
+                            action, order_id, request.user.pk)
+                return Response({"success": True, "order_id": order.order_id,
+                                 "archived": archived})
 
             if action == "quote_couriers":
                 if not payment_is_valid(order, require_approval=False):
