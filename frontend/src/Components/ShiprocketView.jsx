@@ -521,69 +521,64 @@ function CourierTable({ rows }) {
 // SHIPROCKET ADMIN DASHBOARD
 // ==========================================
 
-function ExternalInvoiceForm({ item, busy, loaded, onRecord }) {
-  const [number, setNumber] = useState("");
-  const [total, setTotal] = useState("");
-  const [ewaybill, setEwaybill] = useState("");
-  const [file, setFile] = useState(null);
+function DocumentApprovalForm({ item, busy, loaded, onApprove }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [number, setNumber] = useState("");
+  const [ewaybill, setEwaybill] = useState("");
 
-  if (item.external_invoice_number) {
-    return (
-      <p className="text-sm font-semibold text-emerald-700">
-        External invoice recorded: {item.external_invoice_number}
-      </p>
-    );
-  }
+  const saved = item.package_details?._fulfillment_documents;
+
+  useEffect(() => {
+    setConfirmed(false);
+    setNumber(saved?.invoice_number || item.external_invoice_number || "");
+    setEwaybill(saved?.ewaybill_number || "");
+  }, [item.order_id, item.fulfillment_approved, item.external_invoice_number, saved?.invoice_number, saved?.ewaybill_number]);
 
   if (item.status !== "PAID" || item.is_test_order !== false || item.is_cancelled) {
     return null;
   }
 
   if (item.fulfillment_approved) {
-    return <p className="text-sm text-amber-700">Revoke approval before recording the external invoice.</p>;
+    return saved?.confirmed === true ? (
+      <p className="text-sm font-semibold text-emerald-700">Required documents confirmed.</p>
+    ) : (
+      <p className="text-sm text-amber-700">Revoke the previous approval and confirm documents again.</p>
+    );
   }
 
   return (
     <form
-      className="border rounded-xl p-3 space-y-3 bg-slate-50"
+      className="border rounded-xl p-3 space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !loaded || !confirmed || !file) return;
-        if (file.size > 4000000) {
-          toast.error("Invoice PDF must be at most 4 MB.");
-          return;
-        }
-        const data = new FormData();
-        data.append("invoice_number", number.trim());
-        data.append("invoice_total", total);
-        data.append("ewaybill_number", ewaybill.trim());
-        data.append("invoice_pdf", file);
-        data.append("confirm", "true");
-        onRecord(item.order_id, data);
+        if (busy || !loaded || !confirmed) return;
+        onApprove(item.order_id, {
+          action: "approve",
+          confirm: true,
+          documents_ready: true,
+          invoice_number: number.trim(),
+          ewaybill_number: ewaybill.trim(),
+        });
+        setConfirmed(false);
       }}
     >
-      <p className="font-semibold text-sm">Record shop-issued invoice</p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-        <label className="text-sm">Invoice number
-          <input className={input} value={number} onChange={(e) => setNumber(e.target.value)} maxLength={16} required />
-        </label>
-        <label className="text-sm">Invoice total (₹)
-          <input className={input} type="number" min="0.01" step="0.01" value={total} onChange={(e) => setTotal(e.target.value)} required />
-        </label>
-        <label className="text-sm">E-way bill number (if applicable)
-          <input className={input} value={ewaybill} onChange={(e) => setEwaybill(e.target.value)} maxLength={12} />
-        </label>
-        <label className="text-sm">Actual invoice PDF
-          <input className={input} type="file" accept="application/pdf,.pdf" onChange={(e) => setFile(e.target.files?.[0] || null)} required />
-        </label>
-      </div>
       <label className="flex gap-2 items-start text-sm">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} required />
-        <span>I verified this is the shop's issued invoice for this customer, products, paid amount and delivery. Required accompanying documents are ready.</span>
+        <span>I verified stock, customer address, actual packed measurements, and that all applicable shop-issued billing and transport documents are ready. I will include the required documents with the shipment.</span>
       </label>
-      <button className={button} type="submit" disabled={busy || !loaded || !confirmed || !file}>
-        Record invoice
+      <details className="text-sm">
+        <summary className="cursor-pointer font-medium text-slate-600">Document references (only if applicable)</summary>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
+          <label>Shop invoice number
+            <input className={input} value={number} onChange={(e) => setNumber(e.target.value)} maxLength={16} />
+          </label>
+          <label>E-way bill number
+            <input className={input} value={ewaybill} onChange={(e) => setEwaybill(e.target.value)} maxLength={12} />
+          </label>
+        </div>
+      </details>
+      <button className={button} type="submit" disabled={busy || !loaded || !confirmed}>
+        Approve fulfillment
       </button>
     </form>
   );
@@ -698,7 +693,7 @@ export default function ShiprocketView() {
 
       && !order.is_cancelled
 
-      && Boolean(order.external_invoice_number)
+      && order.package_details?._fulfillment_documents?.confirmed === true
 
       && Number.isFinite(Number(order.product_subtotal))
       && Number(order.product_subtotal) >= 1
@@ -1642,7 +1637,7 @@ export default function ShiprocketView() {
 
           genuine payment and courier before approving.
 
-          The actual shop-issued invoice must be recorded first.
+          Confirm that the applicable shop-issued billing and transport documents are ready.
           Any refund record blocks approval.
 
           Mark test is permanent in this UI.
@@ -1766,42 +1761,23 @@ export default function ShiprocketView() {
               </p>
 
 
-              <ExternalInvoiceForm
+              <DocumentApprovalForm
                 item={item}
                 busy={busy}
                 loaded={loaded}
-                onRecord={(id, data) => run(async () => {
+                onApprove={(id, data) => run(async () => {
                   await axiosInstance.post(
-                    `/api/admin/invoices/${encodeURIComponent(id)}/issue/`,
-                    data,
-                    { headers: { "Content-Type": "multipart/form-data" } }
+                    BASE + `fulfillment/${encodeURIComponent(id)}/`,
+                    data
                   );
                   await refresh();
-                  toast.success("Shop invoice recorded.");
+                  toast.success("Fulfillment approved.");
                 }, true)}
               />
 
               <div className="flex flex-wrap gap-2">
 
                 {[
-
-                  [
-
-                    "approve",
-
-                    "Approve fulfillment",
-
-                    item.status !== "PAID"
-
-                    || item.is_test_order !== false
-
-                    || item.is_cancelled
-
-                    || !item.external_invoice_number
-
-                    || item.fulfillment_approved === true,
-
-                  ],
 
                   [
 
