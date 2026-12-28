@@ -427,9 +427,9 @@ def prepare_shiprocket_order(
     # BILLING SAFETY
     # ======================================
 
-    from .external_billing import require_external_invoice
+    from .external_billing import require_shipping_documents
 
-    external_invoice = require_external_invoice(order)
+    documents = require_shipping_documents(order)
 
     # ======================================
     # PICKUP LOCATION
@@ -771,8 +771,6 @@ def prepare_shiprocket_order(
 
         "order_id": order.order_id,
 
-        "invoice_number": external_invoice.number,
-
         "order_date": order.created_at.strftime(
 
             "%Y-%m-%d %H:%M"
@@ -839,9 +837,10 @@ def prepare_shiprocket_order(
 
     }
 
-    ewaybill = external_invoice.snapshot.get("ewaybill_number")
-    if ewaybill:
-        payload["ewaybill_no"] = ewaybill
+    if documents["invoice_number"]:
+        payload["invoice_number"] = documents["invoice_number"]
+    if documents["ewaybill_number"]:
+        payload["ewaybill_no"] = documents["ewaybill_number"]
 
     return payload
 
