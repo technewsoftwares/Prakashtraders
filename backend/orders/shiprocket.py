@@ -427,9 +427,9 @@ def prepare_shiprocket_order(
     # BILLING SAFETY
     # ======================================
 
-    from .billing import require_verified_billing
+    from .external_billing import require_external_invoice
 
-    require_verified_billing()
+    external_invoice = require_external_invoice(order)
 
     # ======================================
     # PICKUP LOCATION
@@ -657,17 +657,19 @@ def prepare_shiprocket_order(
 
             "name": item.product_name,
 
-            "sku": f"PT-ITEM-{item.id}",
+            "sku": (
+                f"PT-PRODUCT-{item.billing_snapshot['product_id']}"
+                if isinstance(item.billing_snapshot, dict)
+                and type(item.billing_snapshot.get("product_id")) is int
+                and item.billing_snapshot["product_id"] > 0
+                else f"PT-ITEM-{item.id}"
+            ),
 
             "units": item.quantity,
 
             "selling_price": float(item.price),
 
             "discount": 0,
-
-            "tax": 0,
-
-            "hsn": "",
 
         })
 
@@ -769,6 +771,8 @@ def prepare_shiprocket_order(
 
         "order_id": order.order_id,
 
+        "invoice_number": external_invoice.number,
+
         "order_date": order.created_at.strftime(
 
             "%Y-%m-%d %H:%M"
@@ -834,6 +838,10 @@ def prepare_shiprocket_order(
         "weight": float(dimensions[0]),
 
     }
+
+    ewaybill = external_invoice.snapshot.get("ewaybill_number")
+    if ewaybill:
+        payload["ewaybill_no"] = ewaybill
 
     return payload
 
