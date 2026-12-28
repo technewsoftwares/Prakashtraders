@@ -521,18 +521,23 @@ function CourierTable({ rows }) {
 // SHIPROCKET ADMIN DASHBOARD
 // ==========================================
 
-function DocumentApprovalForm({ item, busy, loaded, onApprove }) {
+function DocumentApprovalForm({ item, busy, loaded, onQuote, onApprove }) {
   const [confirmed, setConfirmed] = useState(false);
   const [number, setNumber] = useState("");
   const [ewaybill, setEwaybill] = useState("");
 
+  const [rates, setRates] = useState(null);
+  const [choice, setChoice] = useState("");
+  const selectedRate = rates?.find(row => String(row.courier_id) === choice);
   const saved = item.package_details?._fulfillment_documents;
 
   useEffect(() => {
     setConfirmed(false);
+    setRates(null);
+    setChoice("");
     setNumber(saved?.invoice_number || item.external_invoice_number || "");
     setEwaybill(saved?.ewaybill_number || "");
-  }, [item.order_id, item.fulfillment_approved, item.external_invoice_number, saved?.invoice_number, saved?.ewaybill_number]);
+  }, [item, item.order_id, item.fulfillment_approved, item.external_invoice_number, saved?.invoice_number, saved?.ewaybill_number]);
 
   if (item.status !== "PAID" || item.is_test_order !== false || item.is_cancelled) {
     return null;
@@ -551,9 +556,11 @@ function DocumentApprovalForm({ item, busy, loaded, onApprove }) {
       className="border rounded-xl p-3 space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (busy || !loaded || !confirmed) return;
+        if (busy || !loaded || !confirmed || !selectedRate) return;
         onApprove(item.order_id, {
           action: "approve",
+          courier_id: choice,
+          expected_courier_charge: String(selectedRate.shipping_charge),
           confirm: true,
           documents_ready: true,
           invoice_number: number.trim(),
@@ -562,6 +569,37 @@ function DocumentApprovalForm({ item, busy, loaded, onApprove }) {
         setConfirmed(false);
       }}
     >
+      <button type="button" className={button} disabled={busy || !loaded}
+        onClick={() => {
+          setConfirmed(false);
+          setRates(null);
+          setChoice("");
+          onQuote(item.order_id, setRates);
+        }}>
+        {rates === null ? "Compare courier rates" : "Refresh courier rates"}
+      </button>
+      {rates?.length === 0 && <p role="status">No courier available for this package.</p>}
+      {rates?.length > 0 && (
+        <fieldset className="space-y-2" disabled={busy || !loaded}>
+          <legend className="font-semibold">Choose courier for Prakash Traders</legend>
+          <p className="text-sm text-slate-600">Estimated merchant cost, lowest first. Customer payment stays unchanged.</p>
+          {rates.map((row, index) => (
+            <label key={row.courier_id} className="flex items-center gap-3 border rounded-xl p-3 cursor-pointer">
+              <input type="radio" name={"carrier-" + item.order_id} required
+                checked={choice === String(row.courier_id)}
+                onChange={() => { setChoice(String(row.courier_id)); setConfirmed(false); }} />
+              <span className="flex-1">{row.courier_name}
+                <span className="block text-sm text-slate-600">
+                  {row.estimated_delivery_date || (row.estimated_delivery_days ? row.estimated_delivery_days + " days" : "Estimate unavailable")}
+                </span>
+              </span>
+              <span className="font-semibold text-right">{money(row.shipping_charge)}
+                {index === 0 && rates.length > 1 && <span className="block text-xs text-emerald-700">Lowest rate</span>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <label className="flex gap-2 items-start text-sm">
         <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} required />
         <span>I verified stock, customer address, actual packed measurements, and that all applicable shop-issued billing and transport documents are ready. I will include the required documents with the shipment.</span>
@@ -577,7 +615,7 @@ function DocumentApprovalForm({ item, busy, loaded, onApprove }) {
           </label>
         </div>
       </details>
-      <button className={button} type="submit" disabled={busy || !loaded || !confirmed}>
+      <button className={button} type="submit" disabled={busy || !loaded || !confirmed || !selectedRate}>
         Approve fulfillment
       </button>
     </form>
@@ -718,7 +756,7 @@ export default function ShiprocketView() {
 
 
   // ==========================================
-  // CUSTOMER SELECTED COURIER
+  // ADMIN SELECTED COURIER
   // ==========================================
 
   const preferredId = String(
@@ -1707,7 +1745,7 @@ export default function ShiprocketView() {
 
                 {" · "}
 
-                {item.selected_courier_name}
+                {item.selected_courier_name || "Awaiting admin selection"}
 
               </p>
 
@@ -1765,6 +1803,16 @@ export default function ShiprocketView() {
                 item={item}
                 busy={busy}
                 loaded={loaded}
+                onQuote={(id, receive) => run(async () => {
+                  const { data } = await axiosInstance.post(
+                    BASE + `fulfillment/${encodeURIComponent(id)}/`,
+                    { action: "quote_couriers" }
+                  );
+                  if (data?.success !== true || data.order_id !== id || !Array.isArray(data.available_couriers)) {
+                    throw new Error("Could not verify rates for this order.");
+                  }
+                  receive(data.available_couriers);
+                })}
                 onApprove={(id, data) => run(async () => {
                   await axiosInstance.post(
                     BASE + `fulfillment/${encodeURIComponent(id)}/`,
@@ -2074,7 +2122,7 @@ export default function ShiprocketView() {
 
                 <p>
 
-                  Customer-selected courier:{" "}
+                  Admin-selected courier:{" "}
 
                   <strong>
 
@@ -2242,9 +2290,9 @@ export default function ShiprocketView() {
 
               <p className="text-red-700">
 
-                Customer-selected courier unavailable.
+                Admin-selected courier unavailable.
 
-                Resolve with customer before booking.
+                Refresh rates and review fulfillment approval before booking.
 
               </p>
 
@@ -2305,6 +2353,8 @@ export default function ShiprocketView() {
                         ...dimensions(pkg),
 
                         confirm: true,
+                        courier_id: String(order.selected_courier_id),
+                        expected_courier_charge: String(preview.merchant_courier_charge),
 
                       }
 
@@ -2788,7 +2838,7 @@ export default function ShiprocketView() {
 
               <p>
 
-                Customer-selected courier:{" "}
+                Admin-selected courier:{" "}
 
                 <strong>
 
@@ -2957,6 +3007,7 @@ export default function ShiprocketView() {
                     {
 
                       courier_id: courierId,
+                      expected_courier_charge: String(selectedRate.shipping_charge),
 
                     }
 
