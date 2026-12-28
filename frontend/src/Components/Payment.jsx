@@ -69,8 +69,7 @@ const Payment = () => {
 
   const [quote, setQuote] = useState(null);
 
-  const [selectedCourier, setSelectedCourier] =
-    useState("");
+  const [quoteRetry, setQuoteRetry] = useState(0);
 
   const [shippingLoading, setShippingLoading] =
     useState(false);
@@ -79,7 +78,6 @@ const Payment = () => {
     useState("");
 
   const paymentLock = useRef(false);
-  const deliveryLock = useRef(false);
   const pinRequest = useRef(0);
 
   // ==========================================
@@ -95,16 +93,6 @@ const Payment = () => {
     pincode: address.pincode,
     items,
   });
-
-  // ==========================================
-  // RESET DELIVERY WHEN CART OR PIN CHANGES
-  // ==========================================
-
-  useEffect(() => {
-    setQuote(null);
-    setSelectedCourier("");
-    setShippingError("");
-  }, [quoteKey]);
 
   // ==========================================
   // CHECK CHECKOUT SESSION
@@ -124,8 +112,7 @@ const Payment = () => {
 
   const updateQuantity = (id, delta) => {
     if (
-      paymentLock.current ||
-      deliveryLock.current
+      paymentLock.current
     ) {
       return;
     }
@@ -187,20 +174,6 @@ const Payment = () => {
       ? quote.data
       : null;
 
-  const couriers =
-    currentQuote?.free_delivery === true &&
-    Array.isArray(
-      currentQuote.available_couriers
-    )
-      ? currentQuote.available_couriers
-      : [];
-
-  const activeCourier = couriers.find(
-    (courier) =>
-      String(courier.courier_id) ===
-      selectedCourier
-  );
-
   const subtotal = Number(
     currentQuote?.product_subtotal ??
       localSubtotal
@@ -221,20 +194,13 @@ const Payment = () => {
   const freeDeliveryVerified =
     currentQuote?.free_delivery === true &&
     currentQuote?.serviceable === true &&
-    Boolean(activeCourier) &&
-    activeCourier?.free_delivery === true &&
     isZeroDeliveryCharge(
       currentQuote?.shipping_charge
     ) &&
-    isZeroDeliveryCharge(
-      activeCourier?.shipping_charge
-    ) &&
     Number.isFinite(totalPayable) &&
     totalPayable > 0 &&
-    Number(currentQuote?.total_payable) ===
-      subtotal &&
-    Number(activeCourier?.total_payable) ===
-      subtotal;
+    String(currentQuote?.pincode) === address.pincode &&
+    Number(currentQuote?.total_payable) === subtotal;
 
   // ==========================================
   // AUTOMATIC PIN CODE VALIDATION
@@ -247,7 +213,7 @@ const Payment = () => {
     setPinLoading(false);
 
     setQuote(null);
-    setSelectedCourier("");
+
     setShippingError("");
 
     setAddress((previous) => ({
@@ -315,190 +281,105 @@ const Payment = () => {
   };
 
   // ==========================================
-  // CHECK SHIPROCKET FREE DELIVERY
+  // AUTOMATIC FREE DELIVERY AVAILABILITY
   // ==========================================
 
-  const checkDelivery = async () => {
+  useEffect(() => {
+    setQuote(null);
+    setShippingError("");
+    setShippingLoading(false);
+
+    if (!isPincodeValid || pinLoading) return;
+
+    // Bind the response to the current cart and PIN.
+    const input = JSON.parse(quoteKey);
+    if (!/^[1-9][0-9]{5}$/.test(input.pincode)) return;
+
     if (
-      !isPincodeValid ||
-      pinLoading ||
-      shippingLoading ||
-      deliveryLock.current ||
-      paymentLock.current
+      !input.items.length ||
+      input.items.some(
+        (item) =>
+          !Number.isSafeInteger(Number(item.id)) ||
+          Number(item.id) <= 0 ||
+          !Number.isInteger(item.qty) ||
+          item.qty < 1 ||
+          item.qty > 100
+      )
     ) {
+      setShippingError("Invalid product or quantity.");
       return;
     }
 
-    deliveryLock.current = true;
-
-    setShippingLoading(true);
-    setShippingError("");
-    setQuote(null);
-    setSelectedCourier("");
-
-    try {
-      // Validate product identifiers and quantity.
-
-      if (
-        !items.length ||
-        items.some(
-          (item) =>
-            !Number.isSafeInteger(
-              Number(item.id)
-            ) ||
-            Number(item.id) <= 0 ||
-            !Number.isInteger(item.qty) ||
-            item.qty < 1 ||
-            item.qty > 100
-        )
-      ) {
-        setShippingError(
-          "Invalid product or quantity."
-        );
-        return;
-      }
-
-      // Preserve the existing single-package
-      // delivery restriction.
-
-      const totalQuantity = items.reduce(
-        (sum, item) => sum + item.qty,
-        0
-      );
-
-      if (totalQuantity !== 1) {
-        setShippingError(
-          "Contact Prakash Traders for multi-item delivery."
-        );
-        return;
-      }
-
-      const { data } =
-        await axiosInstance.post(
-          "/api/shipping/quote/",
-          {
-            pincode: address.pincode,
-            items,
-          },
-          {
-            timeout: 45000,
-          }
-        );
-
-      // ======================================
-      // CHECK DELIVERY AVAILABILITY
-      // ======================================
-
-      if (
-        data?.serviceable !== true ||
-        !Array.isArray(
-          data.available_couriers
-        ) ||
-        !data.available_couriers.length
-      ) {
-        setShippingError(
-          "Delivery is unavailable for this package and PIN code."
-        );
-        return;
-      }
-
-      // ======================================
-      // VERIFY FREE DELIVERY
-      // ======================================
-
-      const verifiedSubtotal = Number(
-        data.product_subtotal
-      );
-
-      if (
-        data.free_delivery !== true ||
-        String(data.pincode) !==
-          address.pincode ||
-        !isZeroDeliveryCharge(
-          data.shipping_charge
-        ) ||
-        !Number.isFinite(
-          verifiedSubtotal
-        ) ||
-        verifiedSubtotal <= 0 ||
-        Number(data.total_payable) !==
-          verifiedSubtotal
-      ) {
-        setShippingError(
-          "Free delivery could not be verified. Please try again."
-        );
-        return;
-      }
-
-      // ======================================
-      // VALIDATE EVERY AVAILABLE COURIER
-      // ======================================
-
-      const validCouriers =
-        data.available_couriers.filter(
-          (courier) =>
-            courier &&
-            Boolean(courier.courier_id) &&
-            Boolean(courier.courier_name) &&
-            courier.free_delivery === true &&
-            isZeroDeliveryCharge(
-              courier.shipping_charge
-            ) &&
-            Number(
-              courier.total_payable
-            ) === verifiedSubtotal
-        );
-
-      if (!validCouriers.length) {
-        setShippingError(
-          "No verified free-delivery courier is available."
-        );
-        return;
-      }
-
-      // ======================================
-      // SAVE VERIFIED DELIVERY
-      // ======================================
-
-      setQuote({
-        key: quoteKey,
-        data: {
-          ...data,
-          available_couriers: validCouriers,
-        },
-      });
-
-      // Automatically select the first verified
-      // courier returned by the backend.
-
-      setSelectedCourier(
-        String(
-          validCouriers[0].courier_id
-        )
-      );
-
-      setShippingError("");
-    } catch (error) {
-      console.error(
-        "Delivery verification failed:",
-        error.response?.status ||
-          error.message
-      );
-
-      const message =
-        error.response?.data?.error ||
-        error.response?.data?.detail;
-
-      setShippingError(
-        typeof message === "string"
-          ? message
-          : "Unable to check delivery. Please try again."
-      );
-    } finally {
-      deliveryLock.current = false;
-      setShippingLoading(false);
+    // Retain the backend's current single-package restriction.
+    if (input.items.reduce((sum, item) => sum + item.qty, 0) !== 1) {
+      setShippingError("Contact Prakash Traders for multi-item delivery.");
+      return;
     }
-  };
+
+    const controller = new AbortController();
+    let active = true;
+    setShippingLoading(true);
+
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await axiosInstance.post(
+          "/api/shipping/quote/",
+          input,
+          { timeout: 45000, signal: controller.signal }
+        );
+
+        if (!active) return;
+
+        if (data?.serviceable !== true) {
+          setShippingError("Delivery is unavailable for this PIN code.");
+          return;
+        }
+
+        const verifiedSubtotal = Number(data.product_subtotal);
+        if (
+          data.free_delivery !== true ||
+          String(data.pincode) !== input.pincode ||
+          !isZeroDeliveryCharge(data.shipping_charge) ||
+          !Number.isFinite(verifiedSubtotal) ||
+          verifiedSubtotal <= 0 ||
+          Number(data.total_payable) !== verifiedSubtotal
+        ) {
+          setShippingError("Free delivery could not be verified. Please try again.");
+          return;
+        }
+
+        // Store only the customer-facing fields.
+        setQuote({
+          key: quoteKey,
+          data: {
+            serviceable: true,
+            pincode: input.pincode,
+            product_subtotal: verifiedSubtotal,
+            total_payable: verifiedSubtotal,
+            shipping_charge: data.shipping_charge,
+            free_delivery: true,
+          },
+        });
+      } catch (error) {
+        if (!active) return;
+        const message = error.response?.data?.error || error.response?.data?.detail;
+        setShippingError(
+          typeof message === "string"
+            ? message
+            : "Unable to check delivery. Please try again."
+        );
+      } finally {
+        if (active) setShippingLoading(false);
+      }
+    }, 250);
+
+    // Cancel obsolete requests and ignore late responses.
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [quoteKey, isPincodeValid, pinLoading, quoteRetry]);
 
   // ==========================================
   // VALIDATE CUSTOMER FORM
@@ -540,8 +421,7 @@ const Payment = () => {
 
   const handlePayment = async () => {
     if (
-      paymentLock.current ||
-      deliveryLock.current
+      paymentLock.current
     ) {
       return;
     }
@@ -558,14 +438,14 @@ const Payment = () => {
       shippingLoading
     ) {
       alert(
-        "Please check free delivery availability first."
+        "Please wait until free delivery is confirmed."
       );
       return;
     }
 
     if (!paymentAmountAllowed) {
       alert(
-        "This order requires authorized test payment approval."
+        "Minimum order amount is ₹1."
       );
       return;
     }
@@ -587,9 +467,6 @@ const Payment = () => {
           {
             amount:
               totalPayable.toFixed(2),
-
-            courier_id:
-              activeCourier.courier_id,
 
             name: address.name.trim(),
 
@@ -732,7 +609,7 @@ const Payment = () => {
       navigate("/my-orders");
     } catch (error) {
       setQuote(null);
-      setSelectedCourier("");
+      if (!createdOrderId) setQuoteRetry((value) => value + 1);
 
       console.error(
         "Payment error:",
@@ -794,8 +671,7 @@ const Payment = () => {
   const locationInputClass =
     "w-full bg-zinc-800 p-3 rounded-xl text-zinc-400";
 
-  const fieldsDisabled =
-    isProcessing || shippingLoading;
+  const fieldsDisabled = isProcessing;
 
   // ==========================================
   // PAYMENT BUTTON LABEL
@@ -805,10 +681,12 @@ const Payment = () => {
     ? "PROCESSING PAYMENT..."
     : !isFormValid
       ? "ENTER ADDRESS TO PAY"
-      : !freeDeliveryVerified
-        ? "CHECK DELIVERY AVAILABILITY"
+      : shippingLoading
+        ? "VERIFYING DELIVERY..."
+        : !freeDeliveryVerified
+          ? "DELIVERY NOT CONFIRMED"
         : !paymentAmountAllowed
-          ? "TEST PAYMENT RESTRICTED"
+          ? "MINIMUM ORDER ₹1"
           : "PROCEED TO PAY";
 
   // ==========================================
@@ -832,7 +710,7 @@ const Payment = () => {
           </h1>
 
           <p className="text-zinc-500 text-sm mt-2">
-            Confirm your address and delivery option
+            Confirm your delivery address and pay
           </p>
 
         </header>
@@ -992,113 +870,32 @@ const Payment = () => {
               </div>
             </div>
 
-            {/* DELIVERY OPTIONS */}
-
+            {/* DELIVERY AVAILABILITY */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6">
-
-              <h3 className="text-lg font-bold mb-4">
-                Delivery Options
-              </h3>
-
-              <p className="text-emerald-400 text-sm font-semibold mb-2">
-                Enjoy Free Delivery
-              </p>
-
-              <p className="text-zinc-400 text-sm mb-3">
-                Check delivery availability for your PIN code.
-              </p>
-
-              <p className="text-zinc-500 text-xs mb-4">
-                Contact Prakash Traders for multi-item delivery.
-              </p>
-
-              {/* CHECK DELIVERY BUTTON */}
-
-              <button
-                type="button"
-                onClick={checkDelivery}
-                disabled={
-                  !isPincodeValid ||
-                  pinLoading ||
-                  shippingLoading ||
-                  isProcessing
-                }
-                className="w-full bg-emerald-500 text-black font-bold py-3 rounded-xl disabled:opacity-50"
-              >
-                {shippingLoading
-                  ? "Checking delivery..."
-                  : "Check Delivery Availability"}
-              </button>
-
-              {/* DELIVERY ERROR */}
-
-              {shippingError && (
-                <p
-                  role="alert"
-                  className="text-red-400 mt-3 text-sm"
-                >
-                  {shippingError}
-                </p>
-              )}
-
-              {/* AVAILABLE COURIERS */}
-
-              {couriers.map((courier) => (
-                <label
-                  key={courier.courier_id}
-                  className="flex items-center gap-3 border border-zinc-700 rounded-xl p-4 mt-3 cursor-pointer"
-                >
-
-                  <input
-                    type="radio"
-                    name="courier"
-                    disabled={fieldsDisabled}
-                    checked={
-                      selectedCourier ===
-                      String(courier.courier_id)
-                    }
-                    onChange={() =>
-                      setSelectedCourier(
-                        String(courier.courier_id)
-                      )
-                    }
-                  />
-
-                  <div className="flex-1">
-
-                    <p className="font-bold">
-                      {courier.courier_name}
-                    </p>
-
-                    <p className="text-xs text-zinc-400">
-                      Estimated delivery:{" "}
-                      {courier.estimated_delivery_date ||
-                        (courier.estimated_delivery_days
-                          ? `${courier.estimated_delivery_days} days`
-                          : "Not available")}
-                    </p>
-
-                  </div>
-
-                  <span className="text-emerald-400 font-bold">
-                    FREE
-                  </span>
-
-                </label>
-              ))}
-
-              {/* DELIVERY SUCCESS */}
-
-              {freeDeliveryVerified && (
-                <p className="text-emerald-500 text-xs mt-4">
-                  Free delivery confirmed for your PIN code.
-                </p>
-              )}
-
-              <p className="text-xs text-zinc-500 mt-3">
-                Delivery dates are estimates.
-              </p>
-
+              <h3 className="text-lg font-bold mb-2">Free Delivery</h3>
+              <div aria-live="polite" className="text-sm">
+                {shippingLoading || pinLoading ? (
+                  <p className="text-zinc-400">Verifying delivery availability...</p>
+                ) : shippingError ? (
+                  <>
+                    <p role="alert" className="text-red-400">{shippingError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setQuoteRetry((value) => value + 1)}
+                      disabled={isProcessing || !isPincodeValid}
+                      className="mt-3 text-emerald-400 font-medium underline disabled:opacity-50"
+                    >
+                      Retry
+                    </button>
+                  </>
+                ) : freeDeliveryVerified ? (
+                  <p className="text-emerald-400 font-semibold">
+                    Free delivery confirmed for your PIN code.
+                  </p>
+                ) : (
+                  <p className="text-zinc-400">Enter your PIN code to confirm delivery.</p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1289,7 +1086,7 @@ const Payment = () => {
                 >
                   {freeDeliveryVerified
                     ? "FREE DELIVERY"
-                    : "Check availability"}
+                    : "Pending confirmation"}
                 </span>
 
               </div>
@@ -1299,14 +1096,12 @@ const Payment = () => {
               <div className="mt-6 flex justify-between items-center">
 
                 <span className="text-zinc-400 text-sm">
-                  Total Payable
+                  {freeDeliveryVerified ? "Total Payable" : "Estimated Total"}
                 </span>
 
                 <span className="text-xl font-black text-white">
 
-                  {freeDeliveryVerified
-                    ? `₹${formatPrice(totalPayable)}`
-                    : "Pending delivery check"}
+                  ₹{formatPrice(totalPayable)}
 
                 </span>
 
@@ -1321,7 +1116,7 @@ const Payment = () => {
                     role="alert"
                     className="text-amber-400 text-xs mt-4"
                   >
-                    This order requires authorized test payment approval.
+                    Minimum order amount is ₹1.
                   </p>
 
                 )}
